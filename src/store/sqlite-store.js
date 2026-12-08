@@ -2,6 +2,7 @@ import { attachGeneralTasksToMember } from '../db.js';
 import {
   buildTeamSummaryFromData,
   httpError,
+  normalizeTopicsPayload,
   sanitizeUser,
   sortAssignments
 } from './helpers.js';
@@ -142,8 +143,9 @@ export function createSqliteStore(db) {
 
     async listTeamWithProgress() {
       const users = db.prepare('SELECT id, name, email, role, created_at FROM users').all();
-      const assignments = db.prepare('SELECT user_id, status FROM task_assignments').all();
-      return buildTeamSummaryFromData(users, assignments);
+      const assignments = db.prepare('SELECT task_id, user_id, status FROM task_assignments').all();
+      const tasks = db.prepare('SELECT id, technology FROM tasks').all();
+      return buildTeamSummaryFromData(users, assignments, tasks);
     },
 
     async listTasksForUser(currentUser) {
@@ -158,6 +160,7 @@ export function createSqliteStore(db) {
              ta.progress_note,
              ta.completed_at,
              ta.updated_at,
+             t.technology,
              t.title,
              t.description,
              t.assignment_type,
@@ -181,7 +184,7 @@ export function createSqliteStore(db) {
               `SELECT t.*, creator.name AS created_by_name, creator.role AS created_by_role
                FROM tasks t
                JOIN users creator ON creator.id = t.created_by
-               ORDER BY t.created_at DESC, t.id DESC`
+               ORDER BY t.created_at ASC, t.id ASC`
             )
             .all()
         : db
@@ -191,7 +194,7 @@ export function createSqliteStore(db) {
                JOIN users creator ON creator.id = t.created_by
                LEFT JOIN task_assignments ta ON ta.task_id = t.id
                WHERE t.assignment_type = 'general' OR ta.user_id = ?
-               ORDER BY t.created_at DESC, t.id DESC`
+               ORDER BY t.created_at ASC, t.id ASC`
             )
             .all(currentUser.id);
 
@@ -235,6 +238,8 @@ export function createSqliteStore(db) {
     },
 
     async createTask({
+      technology,
+      topics,
       title,
       description,
       assignmentType,
@@ -244,6 +249,8 @@ export function createSqliteStore(db) {
       includeLeaders = false,
       assigneeIds = []
     }) {
+      const normalized = normalizeTopicsPayload({ technology, topics, title, description });
+
       let targetUserIds = [];
       if (assignmentType === 'general') {
         const rows = includeLeaders
@@ -268,22 +275,33 @@ export function createSqliteStore(db) {
         targetUserIds = uniqueIds;
       }
 
-      let createdTaskId;
+      const createdTaskIds = [];
       db.exec('BEGIN;');
       try {
-        const taskResult = db
-          .prepare(
-            `INSERT INTO tasks (title, description, assignment_type, priority, due_date, created_by)
-             VALUES (?, ?, ?, ?, ?, ?)`
-          )
-          .run(title, description, assignmentType, priority, dueDate, createdBy);
-        createdTaskId = Number(taskResult.lastInsertRowid);
-
+        const insertTaskStmt = db.prepare(
+          `INSERT INTO tasks (technology, title, description, assignment_type, priority, due_date, created_by)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        );
         const assignStmt = db.prepare(
           `INSERT INTO task_assignments (task_id, user_id, status) VALUES (?, ?, 'pending')`
         );
-        for (const uid of targetUserIds) {
-          assignStmt.run(createdTaskId, uid);
+
+        for (const topic of normalized.topics) {
+          const taskResult = insertTaskStmt.run(
+            normalized.technology,
+            topic.title,
+            topic.description,
+            assignmentType,
+            priority,
+            dueDate,
+            createdBy
+          );
+          const createdTaskId = Number(taskResult.lastInsertRowid);
+          createdTaskIds.push(createdTaskId);
+
+          for (const uid of targetUserIds) {
+            assignStmt.run(createdTaskId, uid);
+          }
         }
         db.exec('COMMIT;');
       } catch (err) {
@@ -291,22 +309,32 @@ export function createSqliteStore(db) {
         throw err;
       }
 
-      const task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(createdTaskId);
-      return { task, assignedCount: targetUserIds.length };
+      const placeholders = createdTaskIds.map(() => '?').join(', ');
+      const tasks = db
+        .prepare(`SELECT * FROM tasks WHERE id IN (${placeholders}) ORDER BY id ASC`)
+        .all(...createdTaskIds);
+      return {
+        technology: normalized.technology,
+        tasks,
+        task: tasks[0],
+        createdCount: tasks.length,
+        assignedCount: targetUserIds.length
+      };
     },
 
     async updateTask(taskId, updates) {
       const existing = db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId);
       if (!existing) throw httpError(404, 'Task not found.');
 
+      const technology = updates.technology ?? existing.technology;
       const title = updates.title ?? existing.title;
       const description = updates.description ?? existing.description;
       const priority = updates.priority ?? existing.priority;
       const dueDate = updates.dueDate === undefined ? existing.due_date : updates.dueDate;
 
       db.prepare(
-        'UPDATE tasks SET title = ?, description = ?, priority = ?, due_date = ? WHERE id = ?'
-      ).run(title, description, priority, dueDate, taskId);
+        'UPDATE tasks SET technology = ?, title = ?, description = ?, priority = ?, due_date = ? WHERE id = ?'
+      ).run(technology, title, description, priority, dueDate, taskId);
 
       return db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId);
     },

@@ -432,26 +432,67 @@ export function createAppHandler(store, options = {}) {
 
       if (pathname === '/api/tasks' && method === 'POST') {
         if (!isLeaderOrAdmin(currentUser)) {
-          sendJson(res, 403, { error: 'Only leaders or admins can assign tasks.' });
+          sendJson(res, 403, { error: 'Only leaders or admins can assign learning topics.' });
           return;
         }
 
         const body = await readJsonBody(req);
-        const title = typeof body.title === 'string' ? body.title.trim() : '';
-        const description = typeof body.description === 'string' ? body.description.trim() : '';
+        const technology = typeof body.technology === 'string' ? body.technology.trim() : '';
         const assignmentType = typeof body.assignmentType === 'string' ? body.assignmentType : '';
         const priority = typeof body.priority === 'string' ? body.priority : 'medium';
         const dueDate =
           typeof body.dueDate === 'string' && body.dueDate.trim() ? body.dueDate.trim() : null;
 
-        if (!title || title.length < 2 || title.length > 140) {
-          sendJson(res, 400, { error: 'Task title must be between 2 and 140 characters.' });
+        if (!technology || technology.length < 2 || technology.length > 80) {
+          sendJson(res, 400, { error: 'Technology name must be between 2 and 80 characters.' });
           return;
         }
-        if (description.length > 2000) {
-          sendJson(res, 400, { error: 'Description cannot exceed 2000 characters.' });
+
+        let rawTopics = [];
+        if (Array.isArray(body.topics)) {
+          rawTopics = body.topics;
+        } else if (typeof body.title === 'string') {
+          rawTopics = [{ title: body.title, description: body.description || '' }];
+        }
+
+        if (rawTopics.length === 0) {
+          sendJson(res, 400, { error: 'Add at least one topic under this technology.' });
           return;
         }
+        if (rawTopics.length > 50) {
+          sendJson(res, 400, { error: 'Cannot assign more than 50 topics in a single batch.' });
+          return;
+        }
+
+        const topics = [];
+        for (let i = 0; i < rawTopics.length; i += 1) {
+          const item = rawTopics[i];
+          const tTitle =
+            typeof item === 'string'
+              ? item.trim()
+              : typeof item?.title === 'string'
+                ? item.title.trim()
+                : '';
+          const tDesc =
+            typeof item === 'object' && item && typeof item.description === 'string'
+              ? item.description.trim()
+              : '';
+
+          if (!tTitle || tTitle.length < 2 || tTitle.length > 140) {
+            sendJson(res, 400, {
+              error: `Topic #${i + 1} title must be between 2 and 140 characters.`
+            });
+            return;
+          }
+          if (tDesc.length > 2000) {
+            sendJson(res, 400, {
+              error: `Topic #${i + 1} notes cannot exceed 2000 characters.`
+            });
+            return;
+          }
+          topics.push({ title: tTitle, description: tDesc });
+        }
+
         if (!VALID_ASSIGNMENT_TYPES.has(assignmentType)) {
           sendJson(res, 400, { error: "Assignment type must be 'individual' or 'general'." });
           return;
@@ -466,8 +507,8 @@ export function createAppHandler(store, options = {}) {
         }
 
         const created = await store.createTask({
-          title,
-          description,
+          technology,
+          topics,
           assignmentType,
           priority,
           dueDate,
@@ -483,7 +524,7 @@ export function createAppHandler(store, options = {}) {
       const taskMatch = pathname.match(/^\/api\/tasks\/(\d+)$/);
       if (taskMatch && (method === 'PATCH' || method === 'DELETE')) {
         if (!isLeaderOrAdmin(currentUser)) {
-          sendJson(res, 403, { error: 'Only leaders or admins can modify or delete tasks.' });
+          sendJson(res, 403, { error: 'Only leaders or admins can modify or delete topics.' });
           return;
         }
 
@@ -496,10 +537,18 @@ export function createAppHandler(store, options = {}) {
 
         const body = await readJsonBody(req);
         const updates = {};
+        if (typeof body.technology === 'string') {
+          const tech = body.technology.trim();
+          if (tech.length < 2 || tech.length > 80) {
+            sendJson(res, 400, { error: 'Technology name must be between 2 and 80 characters.' });
+            return;
+          }
+          updates.technology = tech;
+        }
         if (typeof body.title === 'string') {
           const t = body.title.trim();
           if (t.length < 2 || t.length > 140) {
-            sendJson(res, 400, { error: 'Task title must be between 2 and 140 characters.' });
+            sendJson(res, 400, { error: 'Topic title must be between 2 and 140 characters.' });
             return;
           }
           updates.title = t;

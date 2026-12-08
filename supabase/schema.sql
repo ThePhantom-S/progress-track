@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS public.sessions (
 
 CREATE TABLE IF NOT EXISTS public.tasks (
   id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  technology TEXT NOT NULL DEFAULT 'General',
   title TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
   assignment_type TEXT NOT NULL CHECK (assignment_type IN ('individual', 'general')),
@@ -27,6 +28,8 @@ CREATE TABLE IF NOT EXISTS public.tasks (
   created_by BIGINT NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE public.tasks ADD COLUMN IF NOT EXISTS technology TEXT NOT NULL DEFAULT 'General';
 
 CREATE TABLE IF NOT EXISTS public.task_assignments (
   id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -42,6 +45,7 @@ CREATE TABLE IF NOT EXISTS public.task_assignments (
 CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON public.sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_created_by ON public.tasks(created_by);
 CREATE INDEX IF NOT EXISTS idx_tasks_assignment_type ON public.tasks(assignment_type);
+CREATE INDEX IF NOT EXISTS idx_tasks_technology ON public.tasks(technology);
 CREATE INDEX IF NOT EXISTS idx_assignments_user_id ON public.task_assignments(user_id);
 CREATE INDEX IF NOT EXISTS idx_assignments_task_id ON public.task_assignments(task_id);
 CREATE INDEX IF NOT EXISTS idx_assignments_status ON public.task_assignments(status);

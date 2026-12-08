@@ -2,6 +2,7 @@ import { createClient } from '@supabase/supabase-js';
 import {
   buildTeamSummaryFromData,
   httpError,
+  normalizeTopicsPayload,
   sanitizeUser,
   sortAssignments
 } from './helpers.js';
@@ -225,13 +226,15 @@ export function createSupabaseStore({ url, serviceRoleKey, client } = {}) {
     },
 
     async listTeamWithProgress() {
-      const [usersRes, assignRes] = await Promise.all([
+      const [usersRes, assignRes, tasksRes] = await Promise.all([
         supabase.from('users').select('id, name, email, role, created_at'),
-        supabase.from('task_assignments').select('user_id, status')
+        supabase.from('task_assignments').select('task_id, user_id, status'),
+        supabase.from('tasks').select('id, technology')
       ]);
       const users = unwrap(usersRes, 'Failed to fetch team users.');
       const assignments = unwrap(assignRes, 'Failed to fetch task assignments.');
-      return buildTeamSummaryFromData(users, assignments);
+      const tasks = unwrap(tasksRes, 'Failed to fetch tasks.');
+      return buildTeamSummaryFromData(users, assignments, tasks);
     },
 
     async listTasksForUser(currentUser) {
@@ -241,8 +244,8 @@ export function createSupabaseStore({ url, serviceRoleKey, client } = {}) {
         supabase
           .from('tasks')
           .select('*')
-          .order('created_at', { ascending: false })
-          .order('id', { ascending: false }),
+          .order('created_at', { ascending: true })
+          .order('id', { ascending: true }),
         supabase.from('task_assignments').select('*')
       ]);
 
@@ -274,6 +277,7 @@ export function createSupabaseStore({ url, serviceRoleKey, client } = {}) {
             progress_note: a.progress_note || '',
             completed_at: a.completed_at,
             updated_at: a.updated_at,
+            technology: task.technology || 'General',
             title: task.title,
             description: task.description || '',
             assignment_type: task.assignment_type,
@@ -320,6 +324,7 @@ export function createSupabaseStore({ url, serviceRoleKey, client } = {}) {
 
         return {
           ...task,
+          technology: task.technology || 'General',
           id: Number(task.id),
           created_by: Number(task.created_by),
           created_by_name: creator?.name || 'Unknown',
@@ -342,6 +347,8 @@ export function createSupabaseStore({ url, serviceRoleKey, client } = {}) {
     },
 
     async createTask({
+      technology,
+      topics,
       title,
       description,
       assignmentType,
@@ -351,6 +358,8 @@ export function createSupabaseStore({ url, serviceRoleKey, client } = {}) {
       includeLeaders = false,
       assigneeIds = []
     }) {
+      const normalized = normalizeTopicsPayload({ technology, topics, title, description });
+
       let targetUserIds = [];
       if (assignmentType === 'general') {
         const query = includeLeaders
@@ -382,35 +391,45 @@ export function createSupabaseStore({ url, serviceRoleKey, client } = {}) {
         targetUserIds = uniqueIds;
       }
 
-      const task = unwrap(
-        await supabase
-          .from('tasks')
-          .insert({
-            title,
-            description,
-            assignment_type: assignmentType,
-            priority,
-            due_date: dueDate,
-            created_by: createdBy
-          })
-          .select('*')
-          .single(),
-        'Failed to create task.'
+      const taskPayloads = normalized.topics.map((topic) => ({
+        technology: normalized.technology,
+        title: topic.title,
+        description: topic.description,
+        assignment_type: assignmentType,
+        priority,
+        due_date: dueDate,
+        created_by: createdBy
+      }));
+
+      const tasks = unwrap(
+        await supabase.from('tasks').insert(taskPayloads).select('*'),
+        'Failed to create topics.'
       );
 
-      if (targetUserIds.length > 0) {
-        const rows = targetUserIds.map((uid) => ({
-          task_id: task.id,
-          user_id: uid,
-          status: 'pending'
-        }));
+      if (targetUserIds.length > 0 && tasks.length > 0) {
+        const assignmentRows = [];
+        for (const t of tasks) {
+          for (const uid of targetUserIds) {
+            assignmentRows.push({
+              task_id: t.id,
+              user_id: uid,
+              status: 'pending'
+            });
+          }
+        }
         unwrap(
-          await supabase.from('task_assignments').insert(rows),
+          await supabase.from('task_assignments').insert(assignmentRows),
           'Failed to create task assignments.'
         );
       }
 
-      return { task, assignedCount: targetUserIds.length };
+      return {
+        technology: normalized.technology,
+        tasks,
+        task: tasks[0],
+        createdCount: tasks.length,
+        assignedCount: targetUserIds.length
+      };
     },
 
     async updateTask(taskId, updates) {
@@ -421,6 +440,7 @@ export function createSupabaseStore({ url, serviceRoleKey, client } = {}) {
       if (!existing) throw httpError(404, 'Task not found.');
 
       const payload = {
+        technology: updates.technology ?? existing.technology,
         title: updates.title ?? existing.title,
         description: updates.description ?? existing.description,
         priority: updates.priority ?? existing.priority,

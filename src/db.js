@@ -28,6 +28,15 @@ export function openDatabase(dbPath = getDbPath()) {
 }
 
 export function initSchema(db) {
+  const tasksTable = db
+    .prepare("SELECT 1 AS exists_flag FROM sqlite_master WHERE type = 'table' AND name = 'tasks'")
+    .get();
+  if (tasksTable) {
+    const cols = db.prepare('PRAGMA table_info(tasks)').all();
+    if (!cols.some((c) => c.name === 'technology')) {
+      db.exec("ALTER TABLE tasks ADD COLUMN technology TEXT NOT NULL DEFAULT 'General';");
+    }
+  }
   const schemaSql = fs.readFileSync(SCHEMA_PATH, 'utf8');
   db.exec(schemaSql);
 }

@@ -395,56 +395,92 @@ for (const mode of ['sqlite', 'supabase']) {
       assert.equal(forbiddenAddMember.status, 403);
     });
 
-    it('supports general and individual assignments, editing, deletion, and member completion tracking', async () => {
-      // Leader assigns a general task to everyone
+    it('supports technology and multi-topic assignments, editing, deletion, and check/uncheck coverage tracking', async () => {
+      // Missing technology or topics is rejected
+      const missingTechRes = await request(ctx.baseUrl, '/api/tasks', {
+        method: 'POST',
+        cookie: leaderCookie,
+        body: {
+          title: 'Two Sum',
+          assignmentType: 'general',
+          priority: 'high'
+        }
+      });
+      assert.equal(missingTechRes.status, 400);
+
+      const emptyTopicsRes = await request(ctx.baseUrl, '/api/tasks', {
+        method: 'POST',
+        cookie: leaderCookie,
+        body: {
+          technology: 'DSA',
+          topics: [],
+          assignmentType: 'general',
+          priority: 'high'
+        }
+      });
+      assert.equal(emptyTopicsRes.status, 400);
+
+      // Leader assigns multiple topics under a technology to everyone
       const generalRes = await request(ctx.baseUrl, '/api/tasks', {
         method: 'POST',
         cookie: leaderCookie,
         body: {
-          title: 'Weekly Engineering Sync',
-          description: 'Submit weekly progress notes.',
+          technology: 'DSA - Arrays',
+          topics: [
+            { title: 'Two Sum & Hashing', description: 'Practice hash map lookup.' },
+            { title: 'Sliding Window Maximum', description: 'Use monotonic deque.' }
+          ],
           assignmentType: 'general',
           priority: 'high',
           dueDate: '2026-12-20'
         }
       });
       assert.equal(generalRes.status, 201);
+      assert.equal(generalRes.data.technology, 'DSA - Arrays');
+      assert.equal(generalRes.data.createdCount, 2);
       assert.equal(generalRes.data.assignedCount, 2);
 
-      // Admin assigns an individual task to Member One only
+      // Admin assigns an individual topic under another technology to Member One only
       const indivRes = await request(ctx.baseUrl, '/api/tasks', {
         method: 'POST',
         cookie: adminCookie,
         body: {
-          title: 'Database Audit',
-          description: 'Verify schema indexes.',
+          technology: 'PostgreSQL',
+          topics: [{ title: 'B-Tree Indexes', description: 'Verify schema indexes.' }],
           assignmentType: 'individual',
           priority: 'medium',
           assigneeIds: [memberOne.id]
         }
       });
       assert.equal(indivRes.status, 201);
+      assert.equal(indivRes.data.createdCount, 1);
       assert.equal(indivRes.data.assignedCount, 1);
 
-      // Admin edits the task
+      // Admin edits the topic's technology and title
       const editRes = await request(ctx.baseUrl, `/api/tasks/${indivRes.data.task.id}`, {
         method: 'PATCH',
         cookie: adminCookie,
-        body: { title: 'Database Index Audit', priority: 'high' }
+        body: {
+          technology: 'PostgreSQL Internals',
+          title: 'Composite & Partial Indexes',
+          priority: 'high'
+        }
       });
       assert.equal(editRes.status, 200);
-      assert.equal(editRes.data.task.title, 'Database Index Audit');
+      assert.equal(editRes.data.task.technology, 'PostgreSQL Internals');
+      assert.equal(editRes.data.task.title, 'Composite & Partial Indexes');
 
-      // Member One sees both; Member Two sees only the general task
+      // Member One sees 3 topics (2 general + 1 individual); Member Two sees 2 general topics
       const m1Tasks = await request(ctx.baseUrl, '/api/tasks', { cookie: memberOne.cookie });
-      assert.equal(m1Tasks.data.myAssignments.length, 2);
+      assert.equal(m1Tasks.data.myAssignments.length, 3);
       const m2Tasks = await request(ctx.baseUrl, '/api/tasks', { cookie: memberTwo.cookie });
-      assert.equal(m2Tasks.data.myAssignments.length, 1);
+      assert.equal(m2Tasks.data.myAssignments.length, 2);
 
       const m1Indiv = m1Tasks.data.myAssignments.find(
-        (a) => a.title === 'Database Index Audit'
+        (a) => a.title === 'Composite & Partial Indexes'
       );
       assert.ok(m1Indiv);
+      assert.equal(m1Indiv.technology, 'PostgreSQL Internals');
 
       // Member Two cannot update Member One's assignment
       const crossUpdate = await request(
@@ -458,21 +494,47 @@ for (const mode of ['sqlite', 'supabase']) {
       );
       assert.equal(crossUpdate.status, 403);
 
-      // Member One completes their task with a note
+      // Member One checks the box (covered) with a study note, then unchecks it
       const completeRes = await request(
         ctx.baseUrl,
         `/api/assignments/${m1Indiv.assignment_id}`,
         {
           method: 'PATCH',
           cookie: memberOne.cookie,
-          body: { status: 'completed', progressNote: 'Verified all indexes.' }
+          body: { status: 'completed', progressNote: 'Reviewed EXPLAIN ANALYZE.' }
         }
       );
       assert.equal(completeRes.status, 200);
       assert.equal(completeRes.data.assignment.status, 'completed');
       assert.ok(completeRes.data.assignment.completed_at);
 
-      // Newly registered Member Three automatically gets existing general tasks
+      // Verify /api/team includes per-technology coverage breakdown
+      const teamRes = await request(ctx.baseUrl, '/api/team', { cookie: leaderCookie });
+      assert.equal(teamRes.status, 200);
+      const m1TeamCard = teamRes.data.members.find((m) => m.id === memberOne.id);
+      assert.ok(m1TeamCard);
+      const pgTech = m1TeamCard.technology_progress.find(
+        (tp) => tp.technology === 'PostgreSQL Internals'
+      );
+      assert.equal(pgTech.completed, 1);
+      assert.equal(pgTech.total, 1);
+      assert.equal(pgTech.completion_rate, 100);
+
+      // Member One unchecks the topic box
+      const uncheckRes = await request(
+        ctx.baseUrl,
+        `/api/assignments/${m1Indiv.assignment_id}`,
+        {
+          method: 'PATCH',
+          cookie: memberOne.cookie,
+          body: { status: 'pending' }
+        }
+      );
+      assert.equal(uncheckRes.status, 200);
+      assert.equal(uncheckRes.data.assignment.status, 'pending');
+      assert.equal(uncheckRes.data.assignment.completed_at, null);
+
+      // Newly registered Member Three automatically gets existing general topics
       const m3Reg = await request(ctx.baseUrl, '/api/auth/register', {
         method: 'POST',
         body: {
@@ -486,10 +548,12 @@ for (const mode of ['sqlite', 'supabase']) {
         cookie: m3Reg.setCookie.split(';')[0]
       });
       assert.ok(
-        m3Tasks.data.myAssignments.some((a) => a.title === 'Weekly Engineering Sync')
+        m3Tasks.data.myAssignments.some(
+          (a) => a.technology === 'DSA - Arrays' && a.title === 'Two Sum & Hashing'
+        )
       );
 
-      // Leader deletes the individual task
+      // Leader deletes the individual topic
       const delRes = await request(ctx.baseUrl, `/api/tasks/${indivRes.data.task.id}`, {
         method: 'DELETE',
         cookie: leaderCookie

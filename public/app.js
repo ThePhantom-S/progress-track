@@ -1,15 +1,15 @@
 const VIEW_ORDER = ['my-tasks', 'team', 'completed'];
 
 const VIEW_META = {
-  'my-tasks': { path: '/my-tasks', title: 'My Tasks & Progress — Team Progress Tracker' },
-  team: { path: '/team', title: 'Team Progress — Team Progress Tracker' },
-  completed: { path: '/completed', title: 'Completed Log — Team Progress Tracker' }
+  'my-tasks': { path: '/my-tasks', title: 'My Learning Sheet — Learning Progress Tracker' },
+  team: { path: '/team', title: 'Team Coverage — Learning Progress Tracker' },
+  completed: { path: '/completed', title: 'Covered Log — Learning Progress Tracker' }
 };
 
 const AUTH_META = {
-  login: { path: '/login', title: 'Sign In — Team Progress Tracker' },
-  register: { path: '/signup', title: 'Join as Member — Team Progress Tracker' },
-  setup: { path: '/setup', title: 'Initial Setup — Team Progress Tracker' }
+  login: { path: '/login', title: 'Sign In — Learning Progress Tracker' },
+  register: { path: '/signup', title: 'Join as Learner — Learning Progress Tracker' },
+  setup: { path: '/setup', title: 'Initial Setup — Learning Progress Tracker' }
 };
 
 const state = {
@@ -27,6 +27,8 @@ const state = {
     total_completed: 0,
     team_completion_rate: 0
   },
+  collapsedMyTechs: new Set(),
+  collapsedTeamTechs: new Set(),
   editingAssignmentId: null,
   editingTaskId: null,
   deletingTask: null
@@ -83,10 +85,12 @@ const els = {
   myProgressBar: document.getElementById('my-progress-bar'),
   myProgressCaption: document.getElementById('my-progress-caption'),
   myPendingCount: document.getElementById('my-pending-count'),
-  myInProgressCount: document.getElementById('my-inprogress-count'),
+  myTechCount: document.getElementById('my-tech-count'),
   myCompletedCount: document.getElementById('my-completed-count'),
+  toggleAllSheetsBtn: document.getElementById('toggle-all-sheets-btn'),
   myFilterForm: document.getElementById('my-filter-form'),
   mySearchInput: document.getElementById('my-search-input'),
+  myTechFilter: document.getElementById('my-tech-filter'),
   myStatusFilter: document.getElementById('my-status-filter'),
   myTypeFilter: document.getElementById('my-type-filter'),
   myTasksList: document.getElementById('my-tasks-list'),
@@ -97,23 +101,35 @@ const els = {
   teamTaskCount: document.getElementById('team-task-count'),
   teamMembersGrid: document.getElementById('team-members-grid'),
   teamFilterForm: document.getElementById('team-filter-form'),
+  teamTechFilter: document.getElementById('team-tech-filter'),
   teamTypeFilter: document.getElementById('team-type-filter'),
   teamTasksList: document.getElementById('team-tasks-list'),
   completedTasksList: document.getElementById('completed-tasks-list'),
+  technologySuggestions: document.getElementById('technology-suggestions'),
   assignDialog: document.getElementById('assign-task-dialog'),
   assignForm: document.getElementById('assign-task-form'),
+  taskTechnology: document.getElementById('task-technology'),
+  topicRows: document.getElementById('topic-rows'),
+  addTopicRowBtn: document.getElementById('add-topic-row-btn'),
+  toggleBulkTopicsBtn: document.getElementById('toggle-bulk-topics-btn'),
+  bulkTopicsPanel: document.getElementById('bulk-topics-panel'),
+  bulkTopicsInput: document.getElementById('bulk-topics-input'),
+  applyBulkTopicsBtn: document.getElementById('apply-bulk-topics-btn'),
   assignError: document.getElementById('assign-error'),
   assigneePicker: document.getElementById('assignee-picker'),
   assigneeCheckboxes: document.getElementById('assignee-checkboxes'),
   editTaskDialog: document.getElementById('edit-task-dialog'),
   editTaskForm: document.getElementById('edit-task-form'),
+  editTaskTechnology: document.getElementById('edit-task-technology'),
   editTaskTitle: document.getElementById('edit-task-title'),
   editTaskDescription: document.getElementById('edit-task-description'),
   editTaskDueDate: document.getElementById('edit-task-due-date'),
   editTaskError: document.getElementById('edit-task-error'),
   progressDialog: document.getElementById('progress-dialog'),
   progressForm: document.getElementById('progress-form'),
+  progressTechBadge: document.getElementById('progress-tech-badge'),
   progressTaskName: document.getElementById('progress-task-name'),
+  progressCoveredCheckbox: document.getElementById('progress-covered-checkbox'),
   progressNote: document.getElementById('progress-note'),
   progressError: document.getElementById('progress-error'),
   addMemberDialog: document.getElementById('add-member-dialog'),
@@ -259,9 +275,9 @@ function formatRole(role) {
 }
 
 function formatStatus(status) {
-  if (status === 'completed') return 'Completed';
+  if (status === 'completed') return 'Covered';
   if (status === 'in_progress') return 'In Progress';
-  return 'Pending';
+  return 'Remaining';
 }
 
 function formatDate(iso) {
@@ -405,7 +421,10 @@ function getFriendlyValidationMessage(field, forceValueMissing = false) {
     if (field.type === 'email') return 'Please enter your email address.';
     if (field.type === 'password') return 'Please enter a password.';
     if (field.name === 'name') return 'Please enter your full name.';
-    if (field.name === 'title') return 'Please enter a task title.';
+    if (field.name === 'technology') return 'Please enter a technology name.';
+    if (field.name === 'title' || field.dataset.topicField === 'title') {
+      return 'Please enter a topic name.';
+    }
     return 'This field is required.';
   }
   if (v.typeMismatch && field.type === 'email') {
@@ -720,6 +739,8 @@ function resetWorkspaceState() {
     total_completed: 0,
     team_completion_rate: 0
   };
+  state.collapsedMyTechs.clear();
+  state.collapsedTeamTechs.clear();
   state.editingAssignmentId = null;
   state.editingTaskId = null;
   state.deletingTask = null;
@@ -819,124 +840,179 @@ function renderHeader() {
   els.currentUserRole.className = `role-badge is-${state.user.role}`;
   els.headerSubtitle.textContent = manager
     ? 'Leader / Admin Controls Enabled'
-    : 'Member Progress Workspace';
+    : 'Learner Coverage Sheet';
   els.openAssignBtn.hidden = !manager;
   els.openAddMemberBtn.hidden = !manager;
+}
+
+function normalizeTechName(name) {
+  const clean = typeof name === 'string' ? name.trim() : '';
+  return clean || 'General';
+}
+
+function groupItemsByTechnology(items) {
+  const groups = [];
+  const byKey = new Map();
+  for (const item of items) {
+    const label = normalizeTechName(item.technology);
+    const key = label.toLowerCase();
+    let group = byKey.get(key);
+    if (!group) {
+      group = { key, label, items: [] };
+      byKey.set(key, group);
+      groups.push(group);
+    }
+    group.items.push(item);
+  }
+  return groups;
+}
+
+function getAllTechnologies(list) {
+  const seen = new Map();
+  for (const item of list) {
+    const label = normalizeTechName(item.technology);
+    const key = label.toLowerCase();
+    if (!seen.has(key)) seen.set(key, label);
+  }
+  return [...seen.values()].sort((a, b) =>
+    a.localeCompare(b, undefined, { sensitivity: 'base' })
+  );
+}
+
+function syncSelectOptions(selectEl, options, allLabel) {
+  if (!selectEl) return;
+  const prev = selectEl.value || 'all';
+  selectEl.replaceChildren();
+  const allOpt = document.createElement('option');
+  allOpt.value = 'all';
+  allOpt.textContent = allLabel;
+  selectEl.append(allOpt);
+  for (const label of options) {
+    const opt = document.createElement('option');
+    opt.value = label.toLowerCase();
+    opt.textContent = label;
+    selectEl.append(opt);
+  }
+  const hasPrev = [...selectEl.options].some((o) => o.value === prev);
+  selectEl.value = hasPrev ? prev : 'all';
+}
+
+function renderTechnologyFiltersAndSuggestions() {
+  const myTechs = getAllTechnologies(state.myAssignments);
+  const allTechs = getAllTechnologies([...state.teamTasks, ...state.myAssignments]);
+
+  syncSelectOptions(els.myTechFilter, myTechs, 'All technologies');
+  syncSelectOptions(els.teamTechFilter, allTechs, 'All technologies');
+
+  if (els.technologySuggestions) {
+    els.technologySuggestions.replaceChildren();
+    for (const tech of allTechs) {
+      const opt = document.createElement('option');
+      opt.value = tech;
+      els.technologySuggestions.append(opt);
+    }
+  }
 }
 
 function renderMyProgressStats() {
   const total = state.myAssignments.length;
   const completed = state.myAssignments.filter((a) => a.status === 'completed').length;
-  const inProgress = state.myAssignments.filter((a) => a.status === 'in_progress').length;
-  const pending = state.myAssignments.filter((a) => a.status === 'pending').length;
+  const remaining = total - completed;
+  const techCount = getAllTechnologies(state.myAssignments).length;
   const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
-  const caption = `${completed} of ${total} assigned tasks completed`;
+  const caption = `${completed} of ${total} topics covered`;
 
   els.myCompletionPct.textContent = `${pct}%`;
   syncProgressRing(els.myProgressBar, pct, total > 0, `${pct}% — ${caption}`);
   els.myProgressCaption.textContent = caption;
-  els.myPendingCount.textContent = String(pending);
-  els.myInProgressCount.textContent = String(inProgress);
+  els.myPendingCount.textContent = String(remaining);
+  els.myTechCount.textContent = String(techCount);
   els.myCompletedCount.textContent = String(completed);
 }
 
-function buildAssignmentCard(item) {
-  const card = el('article', `task-card is-${item.status}`);
-
-  const top = el('div', 'task-top');
-  const titleWrap = el('div', 'task-title-wrap');
-  const titleRow = el('div', 'task-title-row');
-  if (item.status === 'completed') {
-    const doneMark = el('span', 'task-done-icon');
-    doneMark.setAttribute('aria-hidden', 'true');
-    const icon = createSvgIcon('check', 14);
-    if (icon) doneMark.append(icon);
-    titleRow.append(doneMark);
+function syncExpandAllButton() {
+  const btn = els.toggleAllSheetsBtn;
+  if (!btn) return;
+  const detailsList = [...els.myTasksList.querySelectorAll(':scope > details.tech-sheet')];
+  if (detailsList.length === 0) {
+    btn.hidden = true;
+    return;
   }
-  titleRow.append(el('h2', 'task-title', item.title));
-  titleWrap.append(titleRow);
-  if (item.description) {
-    titleWrap.append(el('p', 'task-desc muted small', item.description));
-  }
-  top.append(titleWrap);
+  btn.hidden = false;
+  const allOpen = detailsList.every((d) => d.open);
+  btn.setAttribute('aria-expanded', String(allOpen));
+  btn.textContent = allOpen ? 'Collapse all' : 'Expand all';
+}
 
-  const badges = el('div', 'badge-row');
-  badges.append(
-    el(
-      'span',
-      `badge ${item.assignment_type === 'general' ? 'badge-general' : 'badge-individual'}`,
-      item.assignment_type === 'general' ? 'General (Everyone)' : 'Individual'
-    )
+function createTechAccordion({
+  techKey,
+  techLabel,
+  coveredCount,
+  totalCount,
+  collapsedSet,
+  onToggleSync
+}) {
+  const pct = totalCount > 0 ? Math.round((coveredCount / totalCount) * 100) : 0;
+  const isComplete = totalCount > 0 && coveredCount === totalCount;
+
+  const details = el('details', isComplete ? 'tech-sheet is-complete' : 'tech-sheet');
+  details.open = !collapsedSet.has(techKey);
+  details.addEventListener('toggle', () => {
+    if (details.open) {
+      collapsedSet.delete(techKey);
+    } else {
+      collapsedSet.add(techKey);
+    }
+    onToggleSync?.();
+  });
+
+  const summary = document.createElement('summary');
+  summary.className = 'tech-sheet-summary';
+
+  const left = el('span', 'tech-summary-left');
+  left.append(el('span', 'tech-sheet-title', techLabel));
+
+  const right = el('span', 'tech-summary-right');
+  const bar = document.createElement('progress');
+  bar.className = 'tech-progress-track';
+  bar.max = 100;
+  bar.value = pct;
+  bar.setAttribute('aria-label', `${techLabel} coverage`);
+  right.append(bar);
+  right.append(
+    el('span', 'tech-progress-count', `${coveredCount} / ${totalCount} covered (${pct}%)`)
   );
-  badges.append(
-    el('span', `badge badge-priority-${item.priority}`, `Priority: ${item.priority}`)
-  );
-  badges.append(createStatusBadge(item.status));
-  top.append(badges);
-  card.append(top);
 
-  const meta = el('div', 'task-meta');
-  meta.append(el('span', null, `Assigned by: ${item.created_by_name}`));
-  if (item.due_date) {
-    meta.append(el('span', null, `Due: ${formatDate(item.due_date)}`));
-  }
-  if (item.completed_at) {
-    meta.append(el('span', null, `Completed: ${formatDate(item.completed_at)}`));
-  }
-  card.append(meta);
-
-  if (item.progress_note) {
-    card.append(el('p', 'task-note', `Progress note: ${item.progress_note}`));
-  }
-
-  const actions = el('div', 'task-actions');
-
-  if (item.status !== 'completed') {
-    const completeBtn = createActionButton('btn-success btn-compact', 'check', 'Mark Completed');
-    completeBtn.addEventListener('click', () =>
-      withButtonBusy(completeBtn, 'Saving…', () =>
-        updateAssignment(item.assignment_id, { status: 'completed' })
-      )
-    );
-    actions.append(completeBtn);
-  } else {
-    const reopenBtn = createActionButton('btn-secondary btn-compact', 'reopen', 'Reopen Task');
-    reopenBtn.addEventListener('click', () =>
-      withButtonBusy(reopenBtn, 'Updating…', () =>
-        updateAssignment(item.assignment_id, { status: 'in_progress' })
-      )
-    );
-    actions.append(reopenBtn);
-  }
-
-  if (item.status === 'pending') {
-    const startBtn = createActionButton('btn-secondary btn-compact', 'play', 'Start Working');
-    startBtn.addEventListener('click', () =>
-      withButtonBusy(startBtn, 'Updating…', () =>
-        updateAssignment(item.assignment_id, { status: 'in_progress' })
-      )
-    );
-    actions.append(startBtn);
-  }
-
-  const noteBtn = createActionButton('btn-ghost btn-compact', 'note', 'Update Note / Status');
-  noteBtn.addEventListener('click', () => openProgressDialog(item));
-  actions.append(noteBtn);
-
-  card.append(actions);
-  return card;
+  summary.append(left, right);
+  details.append(summary);
+  return details;
 }
 
 function renderMyTasksList() {
   const query = els.mySearchInput.value.trim().toLowerCase();
+  const techFilter = els.myTechFilter.value;
   const statusFilter = els.myStatusFilter.value;
   const typeFilter = els.myTypeFilter.value;
 
+  const fullTotalsByTech = new Map();
+  for (const item of state.myAssignments) {
+    const key = normalizeTechName(item.technology).toLowerCase();
+    if (!fullTotalsByTech.has(key)) {
+      fullTotalsByTech.set(key, { total: 0, completed: 0 });
+    }
+    const stat = fullTotalsByTech.get(key);
+    stat.total += 1;
+    if (item.status === 'completed') stat.completed += 1;
+  }
+
   const filtered = state.myAssignments.filter((item) => {
-    if (statusFilter !== 'all' && item.status !== statusFilter) return false;
+    const techKey = normalizeTechName(item.technology).toLowerCase();
+    if (techFilter !== 'all' && techKey !== techFilter) return false;
+    if (statusFilter === 'completed' && item.status !== 'completed') return false;
+    if (statusFilter === 'remaining' && item.status === 'completed') return false;
     if (typeFilter !== 'all' && item.assignment_type !== typeFilter) return false;
     if (query) {
-      const hay = `${item.title} ${item.description} ${item.progress_note}`.toLowerCase();
+      const hay = `${item.technology} ${item.title} ${item.description} ${item.progress_note}`.toLowerCase();
       if (!hay.includes(query)) return false;
     }
     return true;
@@ -946,15 +1022,200 @@ function renderMyTasksList() {
   if (filtered.length === 0) {
     const msg =
       state.myAssignments.length === 0
-        ? 'No tasks have been assigned to you yet.'
-        : 'No tasks match your current filters.';
+        ? 'No learning topics have been assigned to you yet.'
+        : 'No topics match your current filters.';
     els.myTasksList.append(el('div', 'empty-state', msg));
+    syncExpandAllButton();
     return;
   }
 
-  for (const item of filtered) {
-    els.myTasksList.append(buildAssignmentCard(item));
+  const groups = groupItemsByTechnology(filtered);
+  for (const group of groups) {
+    const stat = fullTotalsByTech.get(group.key) || {
+      total: group.items.length,
+      completed: group.items.filter((i) => i.status === 'completed').length
+    };
+    const details = createTechAccordion({
+      techKey: group.key,
+      techLabel: group.label,
+      coveredCount: stat.completed,
+      totalCount: stat.total,
+      collapsedSet: state.collapsedMyTechs,
+      onToggleSync: syncExpandAllButton
+    });
+
+    const wrapper = el('div', 'table-wrapper');
+    wrapper.tabIndex = 0;
+    wrapper.setAttribute('role', 'region');
+    wrapper.setAttribute('aria-label', `${group.label} learning topics`);
+
+    const table = el('table', 'sheet-table');
+    const thead = document.createElement('thead');
+    const headRow = document.createElement('tr');
+    const thCheck = el('th', 'sheet-col-check', 'Done');
+    thCheck.scope = 'col';
+    const thTopic = el('th', null, 'Topic');
+    thTopic.scope = 'col';
+    const thDetails = el('th', null, 'Details');
+    thDetails.scope = 'col';
+    const thNotes = el('th', 'sheet-col-actions', 'Notes');
+    thNotes.scope = 'col';
+    headRow.append(thCheck, thTopic, thDetails, thNotes);
+    thead.append(headRow);
+    table.append(thead);
+
+    const tbody = document.createElement('tbody');
+    for (const item of group.items) {
+      const isCovered = item.status === 'completed';
+      const tr = document.createElement('tr');
+      if (isCovered) tr.className = 'is-completed';
+
+      // Column 1: Check / Uncheck box
+      const tdCheck = el('td', 'sheet-col-check');
+      const checkLabel = el('label', 'sheet-check-label');
+      checkLabel.htmlFor = `topic-check-${item.assignment_id}`;
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.id = `topic-check-${item.assignment_id}`;
+      cb.className = 'sheet-checkbox';
+      cb.checked = isCovered;
+      cb.setAttribute(
+        'aria-label',
+        `Mark "${item.title}" under ${group.label} as ${isCovered ? 'remaining' : 'covered'}`
+      );
+      cb.addEventListener('change', async () => {
+        const nextChecked = cb.checked;
+        const nextStatus = nextChecked ? 'completed' : 'pending';
+        cb.disabled = true;
+        const ok = await updateAssignment(
+          item.assignment_id,
+          { status: nextStatus },
+          nextChecked
+            ? `Covered "${item.title}" (${group.label}).`
+            : `Unchecked "${item.title}" (${group.label}).`
+        );
+        if (!ok && cb.isConnected) {
+          cb.checked = !nextChecked;
+          cb.disabled = false;
+        }
+      });
+      checkLabel.append(cb);
+      tdCheck.append(checkLabel);
+
+      // Column 2: Topic title, description, personal note
+      const thTopicCell = el('th', 'sheet-topic-cell');
+      thTopicCell.scope = 'row';
+      thTopicCell.append(el('div', 'sheet-topic-name', item.title));
+      if (item.description) {
+        thTopicCell.append(el('p', 'sheet-topic-desc', item.description));
+      }
+      if (item.progress_note) {
+        thTopicCell.append(el('p', 'sheet-topic-note', `Note: ${item.progress_note}`));
+      }
+
+      // Column 3: Details (scope, priority, target/covered date)
+      const tdDetails = document.createElement('td');
+      const pills = el('div', 'sheet-meta-pills');
+      pills.append(
+        el(
+          'span',
+          `badge ${item.assignment_type === 'general' ? 'badge-general' : 'badge-individual'}`,
+          item.assignment_type === 'general' ? 'General' : 'Individual'
+        )
+      );
+      pills.append(el('span', `badge badge-priority-${item.priority}`, item.priority));
+      if (item.due_date) {
+        pills.append(el('span', 'sheet-date-hint', `Target: ${formatDate(item.due_date)}`));
+      }
+      if (item.completed_at) {
+        pills.append(el('span', 'sheet-date-hint', `Covered: ${formatDate(item.completed_at)}`));
+      }
+      tdDetails.append(pills);
+
+      // Column 4: Personal note action
+      const tdActions = el('td', 'sheet-col-actions');
+      const rowActions = el('div', 'sheet-row-actions');
+      const noteBtn = createActionButton(
+        'btn-ghost btn-compact',
+        'note',
+        item.progress_note ? 'Edit Note' : 'Add Note'
+      );
+      noteBtn.addEventListener('click', () => openProgressDialog(item));
+      rowActions.append(noteBtn);
+      tdActions.append(rowActions);
+
+      tr.append(tdCheck, thTopicCell, tdDetails, tdActions);
+      tbody.append(tr);
+    }
+
+    table.append(tbody);
+    wrapper.append(table);
+    details.append(wrapper);
+    els.myTasksList.append(details);
   }
+
+  syncExpandAllButton();
+}
+
+function buildCoveredLogCard(item) {
+  const card = el('article', 'task-card is-completed');
+
+  const top = el('div', 'task-top');
+  const titleWrap = el('div', 'task-title-wrap');
+  const titleRow = el('div', 'task-title-row');
+  const doneMark = el('span', 'task-done-icon');
+  doneMark.setAttribute('aria-hidden', 'true');
+  const icon = createSvgIcon('check', 14);
+  if (icon) doneMark.append(icon);
+  titleRow.append(doneMark);
+  titleRow.append(el('h2', 'task-title', item.title));
+  titleWrap.append(titleRow);
+  if (item.description) {
+    titleWrap.append(el('p', 'task-desc muted small', item.description));
+  }
+  top.append(titleWrap);
+
+  const badges = el('div', 'badge-row');
+  badges.append(el('span', 'badge badge-tech', normalizeTechName(item.technology)));
+  badges.append(
+    el(
+      'span',
+      `badge ${item.assignment_type === 'general' ? 'badge-general' : 'badge-individual'}`,
+      item.assignment_type === 'general' ? 'General (Everyone)' : 'Individual'
+    )
+  );
+  badges.append(createStatusBadge('completed'));
+  top.append(badges);
+  card.append(top);
+
+  const meta = el('div', 'task-meta');
+  meta.append(el('span', null, `Assigned by: ${item.created_by_name}`));
+  if (item.completed_at) {
+    meta.append(el('span', null, `Covered: ${formatDate(item.completed_at)}`));
+  }
+  card.append(meta);
+
+  if (item.progress_note) {
+    card.append(el('p', 'task-note', `Study note: ${item.progress_note}`));
+  }
+
+  const actions = el('div', 'task-actions');
+  const uncheckBtn = createActionButton('btn-secondary btn-compact', 'reopen', 'Uncheck Topic');
+  uncheckBtn.addEventListener('click', () =>
+    withButtonBusy(uncheckBtn, 'Updating…', () =>
+      updateAssignment(
+        item.assignment_id,
+        { status: 'pending' },
+        `Unchecked "${item.title}".`
+      )
+    )
+  );
+  const noteBtn = createActionButton('btn-ghost btn-compact', 'note', 'Edit Note');
+  noteBtn.addEventListener('click', () => openProgressDialog(item));
+  actions.append(uncheckBtn, noteBtn);
+
+  card.append(actions);
+  return card;
 }
 
 function renderCompletedLog() {
@@ -965,20 +1226,20 @@ function renderCompletedLog() {
   els.completedTasksList.replaceChildren();
   if (completed.length === 0) {
     els.completedTasksList.append(
-      el('div', 'empty-state', 'You have not completed any tasks yet. Completed tasks will appear here.')
+      el('div', 'empty-state', 'You have not covered any topics yet. Checked-off topics will appear here.')
     );
     return;
   }
 
   for (const item of completed) {
-    els.completedTasksList.append(buildAssignmentCard(item));
+    els.completedTasksList.append(buildCoveredLogCard(item));
   }
 }
 
 function renderTeamView() {
   const manager = isLeaderOrAdmin();
   const summary = state.teamSummary;
-  const teamCaption = `${summary.total_completed} of ${summary.total_assignments} member assignments completed`;
+  const teamCaption = `${summary.total_completed} of ${summary.total_assignments} learner topic assignments covered`;
   els.teamCompletionPct.textContent = `${summary.team_completion_rate}%`;
   syncProgressRing(
     els.teamProgressBar,
@@ -1009,10 +1270,30 @@ function renderTeamView() {
     card.append(bar);
 
     const metrics = el('div', 'member-metrics');
-    metrics.append(el('span', null, `${member.completion_rate}% complete`));
-    metrics.append(el('span', null, `${member.completed_count}/${member.total_assigned} done`));
-    metrics.append(el('span', null, `${member.in_progress_count} active`));
+    metrics.append(el('span', null, `${member.completion_rate}% covered`));
+    metrics.append(el('span', null, `${member.completed_count}/${member.total_assigned} topics`));
     card.append(metrics);
+
+    if (Array.isArray(member.technology_progress) && member.technology_progress.length > 0) {
+      const techList = el('div', 'member-tech-list');
+      for (const tp of member.technology_progress) {
+        const row = el('div', 'member-tech-row');
+        row.append(el('span', 'member-tech-name', tp.technology));
+        row.append(
+          el('span', 'member-tech-stat', `${tp.completed}/${tp.total} (${tp.completion_rate}%)`)
+        );
+        const techBar = document.createElement('progress');
+        techBar.className =
+          tp.total > 0 && tp.completed === tp.total
+            ? 'member-tech-bar is-complete'
+            : 'member-tech-bar';
+        techBar.max = 100;
+        techBar.value = tp.completion_rate;
+        row.append(techBar);
+        techList.append(row);
+      }
+      card.append(techList);
+    }
 
     if (manager && member.id !== state.user.id) {
       const roleWrap = el('div', 'field');
@@ -1051,103 +1332,144 @@ function renderTeamView() {
     els.teamMembersGrid.append(card);
   }
 
+  const techFilter = els.teamTechFilter.value;
   const typeFilter = els.teamTypeFilter.value;
-  const visibleTasks = state.teamTasks.filter(
-    (t) => typeFilter === 'all' || t.assignment_type === typeFilter
-  );
+  const visibleTasks = state.teamTasks.filter((t) => {
+    const techKey = normalizeTechName(t.technology).toLowerCase();
+    if (techFilter !== 'all' && techKey !== techFilter) return false;
+    if (typeFilter !== 'all' && t.assignment_type !== typeFilter) return false;
+    return true;
+  });
 
   els.teamTasksList.replaceChildren();
   if (visibleTasks.length === 0) {
-    els.teamTasksList.append(el('div', 'empty-state', 'No team assignments found.'));
+    els.teamTasksList.append(el('div', 'empty-state', 'No learning topics assigned yet.'));
     return;
   }
 
-  for (const task of visibleTasks) {
-    const allCompleted =
-      task.total_assignees > 0 && task.completed_assignees === task.total_assignees;
-    const hasProgress =
-      !allCompleted &&
-      (task.completed_assignees > 0 ||
-        (task.assignees || []).some((a) => a.status === 'in_progress'));
-    const statusClass = allCompleted
-      ? 'is-completed'
-      : hasProgress
-        ? 'is-in_progress'
-        : 'is-pending';
-    const card = el('article', `task-card ${statusClass}`);
-
-    const top = el('div', 'task-top');
-    const info = el('div', 'task-title-wrap');
-    const titleRow = el('div', 'task-title-row');
-    if (allCompleted) {
-      const doneMark = el('span', 'task-done-icon');
-      doneMark.setAttribute('aria-hidden', 'true');
-      const icon = createSvgIcon('check', 14);
-      if (icon) doneMark.append(icon);
-      titleRow.append(doneMark);
-    }
-    titleRow.append(el('h3', 'task-title', task.title));
-    info.append(titleRow);
-    if (task.description) {
-      info.append(el('p', 'task-desc muted small', task.description));
-    }
-    top.append(info);
-
-    const badges = el('div', 'badge-row');
-    badges.append(
-      el(
-        'span',
-        `badge ${task.assignment_type === 'general' ? 'badge-general' : 'badge-individual'}`,
-        task.assignment_type === 'general' ? 'General (Everyone)' : 'Individual'
-      )
+  const groups = groupItemsByTechnology(visibleTasks);
+  for (const group of groups) {
+    const totalTopicAssigns = group.items.reduce((sum, t) => sum + (t.total_assignees || 0), 0);
+    const totalTopicCovered = group.items.reduce(
+      (sum, t) => sum + (t.completed_assignees || 0),
+      0
     );
-    badges.append(el('span', `badge badge-priority-${task.priority}`, `Priority: ${task.priority}`));
-    badges.append(
-      createStatusBadge(
-        allCompleted ? 'completed' : hasProgress ? 'in_progress' : 'pending',
-        `${task.completed_assignees}/${task.total_assignees} completed (${task.completion_rate}%)`
-      )
-    );
-    top.append(badges);
-    card.append(top);
 
-    const meta = el('div', 'task-meta');
-    meta.append(el('span', null, `Assigned by: ${task.created_by_name}`));
-    if (task.due_date) {
-      meta.append(el('span', null, `Due: ${formatDate(task.due_date)}`));
-    }
-    card.append(meta);
-
-    if (task.assignees && task.assignees.length > 0) {
-      const table = el('div', 'assignee-table');
-      for (const a of task.assignees) {
-        const row = el(
-          'div',
-          a.status === 'completed' ? 'assignee-row is-completed' : 'assignee-row'
-        );
-        const left = el('span', null, a.user_name);
-        if (a.progress_note) {
-          left.textContent = `${a.user_name} — "${a.progress_note}"`;
-        }
-        const right = createStatusBadge(a.status);
-        row.append(left, right);
-        table.append(row);
-      }
-      card.append(table);
-    }
+    const details = createTechAccordion({
+      techKey: group.key,
+      techLabel: `${group.label} (${group.items.length} ${group.items.length === 1 ? 'topic' : 'topics'})`,
+      coveredCount: totalTopicCovered,
+      totalCount: totalTopicAssigns,
+      collapsedSet: state.collapsedTeamTechs
+    });
 
     if (manager) {
-      const actions = el('div', 'task-actions');
-      const editBtn = createActionButton('btn-secondary btn-compact', 'edit', 'Edit Task');
-      editBtn.addEventListener('click', () => openEditTaskDialog(task));
-
-      const delBtn = createActionButton('btn-danger btn-compact', 'trash', 'Delete Task');
-      delBtn.addEventListener('click', () => openConfirmDeleteDialog(task));
-      actions.append(editBtn, delBtn);
-      card.append(actions);
+      const toolbar = el('div', 'tech-sheet-toolbar');
+      toolbar.append(
+        el(
+          'span',
+          'small muted',
+          `${group.items.length} topic(s) under ${group.label}`
+        )
+      );
+      const addUnderTechBtn = el('button', 'btn-secondary btn-compact', `+ Add Topics to ${group.label}`);
+      addUnderTechBtn.type = 'button';
+      addUnderTechBtn.addEventListener('click', () => openAssignDialog(group.label));
+      toolbar.append(addUnderTechBtn);
+      details.append(toolbar);
     }
 
-    els.teamTasksList.append(card);
+    const listWrap = el('div', 'team-topic-list');
+    for (const task of group.items) {
+      const allCompleted =
+        task.total_assignees > 0 && task.completed_assignees === task.total_assignees;
+      const hasProgress = !allCompleted && task.completed_assignees > 0;
+      const statusClass = allCompleted
+        ? 'is-completed'
+        : hasProgress
+          ? 'is-in_progress'
+          : 'is-pending';
+      const card = el('article', `task-card ${statusClass}`);
+
+      const top = el('div', 'task-top');
+      const info = el('div', 'task-title-wrap');
+      const titleRow = el('div', 'task-title-row');
+      if (allCompleted) {
+        const doneMark = el('span', 'task-done-icon');
+        doneMark.setAttribute('aria-hidden', 'true');
+        const icon = createSvgIcon('check', 14);
+        if (icon) doneMark.append(icon);
+        titleRow.append(doneMark);
+      }
+      titleRow.append(el('h3', 'task-title', task.title));
+      info.append(titleRow);
+      if (task.description) {
+        info.append(el('p', 'task-desc muted small', task.description));
+      }
+      top.append(info);
+
+      const badges = el('div', 'badge-row');
+      badges.append(
+        el(
+          'span',
+          `badge ${task.assignment_type === 'general' ? 'badge-general' : 'badge-individual'}`,
+          task.assignment_type === 'general' ? 'General (Everyone)' : 'Individual'
+        )
+      );
+      badges.append(el('span', `badge badge-priority-${task.priority}`, `Priority: ${task.priority}`));
+      badges.append(
+        createStatusBadge(
+          allCompleted ? 'completed' : hasProgress ? 'in_progress' : 'pending',
+          `${task.completed_assignees}/${task.total_assignees} covered (${task.completion_rate}%)`
+        )
+      );
+      top.append(badges);
+      card.append(top);
+
+      const meta = el('div', 'task-meta');
+      meta.append(el('span', null, `Assigned by: ${task.created_by_name}`));
+      if (task.due_date) {
+        meta.append(el('span', null, `Target: ${formatDate(task.due_date)}`));
+      }
+      card.append(meta);
+
+      if (task.assignees && task.assignees.length > 0) {
+        const table = el('div', 'assignee-table');
+        for (const a of task.assignees) {
+          const row = el(
+            'div',
+            a.status === 'completed' ? 'assignee-row is-completed' : 'assignee-row'
+          );
+          const left = el('span', null, a.user_name);
+          if (a.progress_note) {
+            left.textContent = `${a.user_name} — "${a.progress_note}"`;
+          }
+          const right = createStatusBadge(
+            a.status === 'completed' ? 'completed' : 'pending',
+            a.status === 'completed' ? 'Covered' : 'Remaining'
+          );
+          row.append(left, right);
+          table.append(row);
+        }
+        card.append(table);
+      }
+
+      if (manager) {
+        const actions = el('div', 'task-actions');
+        const editBtn = createActionButton('btn-secondary btn-compact', 'edit', 'Edit Topic');
+        editBtn.addEventListener('click', () => openEditTaskDialog(task));
+
+        const delBtn = createActionButton('btn-danger btn-compact', 'trash', 'Delete Topic');
+        delBtn.addEventListener('click', () => openConfirmDeleteDialog(task));
+        actions.append(editBtn, delBtn);
+        card.append(actions);
+      }
+
+      listWrap.append(card);
+    }
+
+    details.append(listWrap);
+    els.teamTasksList.append(details);
   }
 }
 
@@ -1172,6 +1494,7 @@ function renderAssigneeCheckboxes() {
 
 function renderAll() {
   renderHeader();
+  renderTechnologyFiltersAndSuggestions();
   renderMyProgressStats();
   renderMyTasksList();
   renderCompletedLog();
@@ -1179,25 +1502,116 @@ function renderAll() {
   renderAssigneeCheckboxes();
 }
 
-async function updateAssignment(assignmentId, payload) {
+async function updateAssignment(assignmentId, payload, toastMessage = 'Learning progress updated.') {
   try {
     await api(`/api/assignments/${assignmentId}`, {
       method: 'PATCH',
       body: JSON.stringify(payload)
     });
-    notify('Progress updated.');
+    notify(toastMessage);
     await loadWorkspaceData();
+    return true;
   } catch (err) {
     notify(err.message, true);
+    return false;
+  }
+}
+
+let topicRowCounter = 0;
+
+function syncTopicRemoveButtons() {
+  const rows = [...els.topicRows.querySelectorAll('.topic-row-card')];
+  for (const row of rows) {
+    const btn = row.querySelector('.topic-remove-btn');
+    if (btn) {
+      btn.disabled = rows.length <= 1;
+      btn.hidden = rows.length <= 1;
+    }
+  }
+}
+
+function addTopicRow({ title = '', description = '', focus = false } = {}) {
+  topicRowCounter += 1;
+  const rowId = topicRowCounter;
+  const row = el('div', 'topic-row-card');
+
+  const titleField = el('div', 'field');
+  const titleLabel = el('label', null, 'Topic name *');
+  titleLabel.htmlFor = `topic-title-${rowId}`;
+  const titleInput = document.createElement('input');
+  titleInput.type = 'text';
+  titleInput.id = `topic-title-${rowId}`;
+  titleInput.dataset.topicField = 'title';
+  titleInput.dataset.error = `topic-title-err-${rowId}`;
+  titleInput.minLength = 2;
+  titleInput.maxLength = 140;
+  titleInput.required = true;
+  titleInput.placeholder = 'e.g., Hooks & State';
+  titleInput.value = title;
+  titleInput.setAttribute('aria-invalid', 'false');
+  const titleErr = el('p', 'field-error');
+  titleErr.id = `topic-title-err-${rowId}`;
+  titleErr.hidden = true;
+  titleField.append(titleLabel, titleInput, titleErr);
+
+  const descField = el('div', 'field');
+  const descLabel = el('label', null, 'Resource / notes (optional)');
+  descLabel.htmlFor = `topic-desc-${rowId}`;
+  const descInput = document.createElement('input');
+  descInput.type = 'text';
+  descInput.id = `topic-desc-${rowId}`;
+  descInput.dataset.topicField = 'description';
+  descInput.maxLength = 2000;
+  descInput.placeholder = 'Optional reference link or subtopics';
+  descInput.value = description;
+  descInput.setAttribute('aria-invalid', 'false');
+  descField.append(descLabel, descInput);
+
+  const removeBtn = el('button', 'btn-ghost btn-compact topic-remove-btn', 'Remove');
+  removeBtn.type = 'button';
+  removeBtn.setAttribute('aria-label', 'Remove topic row');
+  removeBtn.addEventListener('click', () => {
+    row.remove();
+    syncTopicRemoveButtons();
+  });
+
+  row.append(titleField, descField, removeBtn);
+  els.topicRows.append(row);
+  syncTopicRemoveButtons();
+
+  if (focus) {
+    titleInput.focus();
+  }
+  return row;
+}
+
+function openAssignDialog(prefillTech = '') {
+  els.assignForm.reset();
+  els.assigneePicker.hidden = true;
+  els.bulkTopicsPanel.hidden = true;
+  els.toggleBulkTopicsBtn.setAttribute('aria-expanded', 'false');
+  els.bulkTopicsInput.value = '';
+  clearError(els.assignError);
+  els.topicRows.replaceChildren();
+  addTopicRow();
+  renderAssigneeCheckboxes();
+  if (prefillTech) {
+    els.taskTechnology.value = prefillTech;
+  }
+  els.assignDialog.showModal();
+  if (prefillTech) {
+    els.topicRows.querySelector('[data-topic-field="title"]')?.focus();
+  } else {
+    els.taskTechnology.focus();
   }
 }
 
 function openProgressDialog(item) {
   state.editingAssignmentId = item.assignment_id;
+  els.progressTechBadge.textContent = normalizeTechName(item.technology);
   els.progressTaskName.textContent = item.title;
+  els.progressCoveredCheckbox.checked = item.status === 'completed';
   els.progressNote.value = item.progress_note || '';
-  const radio = els.progressForm.querySelector(`input[name="status"][value="${item.status}"]`);
-  if (radio) radio.checked = true;
   clearError(els.progressError);
   els.progressDialog.showModal();
 }
@@ -1205,6 +1619,7 @@ function openProgressDialog(item) {
 function openEditTaskDialog(task) {
   state.editingTaskId = task.id;
   els.editTaskForm.reset();
+  els.editTaskTechnology.value = normalizeTechName(task.technology);
   els.editTaskTitle.value = task.title || '';
   els.editTaskDescription.value = task.description || '';
   els.editTaskDueDate.value = task.due_date || '';
@@ -1216,7 +1631,7 @@ function openEditTaskDialog(task) {
 
 function openConfirmDeleteDialog(task) {
   state.deletingTask = task;
-  els.confirmDeleteMessage.textContent = `Are you sure you want to delete "${task.title}"? This will remove all member assignments for it.`;
+  els.confirmDeleteMessage.textContent = `Are you sure you want to delete "${task.title}" under ${normalizeTechName(task.technology)}? This will remove all learner progress for it.`;
   els.confirmDeleteDialog.showModal();
 }
 
@@ -1448,16 +1863,64 @@ function wireEvents() {
   });
 
   els.mySearchInput.addEventListener('input', renderMyTasksList);
+  els.myTechFilter.addEventListener('change', renderMyTasksList);
   els.myStatusFilter.addEventListener('change', renderMyTasksList);
   els.myTypeFilter.addEventListener('change', renderMyTasksList);
+  els.teamTechFilter.addEventListener('change', renderTeamView);
   els.teamTypeFilter.addEventListener('change', renderTeamView);
 
-  els.openAssignBtn.addEventListener('click', () => {
-    els.assignForm.reset();
-    els.assigneePicker.hidden = true;
+  els.toggleAllSheetsBtn?.addEventListener('click', () => {
+    const detailsList = [...els.myTasksList.querySelectorAll(':scope > details.tech-sheet')];
+    if (detailsList.length === 0) return;
+    const shouldExpand = els.toggleAllSheetsBtn.getAttribute('aria-expanded') !== 'true';
+    for (const details of detailsList) {
+      details.open = shouldExpand;
+    }
+    syncExpandAllButton();
+  });
+
+  els.openAssignBtn.addEventListener('click', () => openAssignDialog());
+
+  els.addTopicRowBtn.addEventListener('click', () => {
+    addTopicRow({ focus: true });
+  });
+
+  els.toggleBulkTopicsBtn.addEventListener('click', () => {
+    const nextShow = els.bulkTopicsPanel.hidden;
+    els.bulkTopicsPanel.hidden = !nextShow;
+    els.toggleBulkTopicsBtn.setAttribute('aria-expanded', String(nextShow));
+    if (nextShow) {
+      els.bulkTopicsInput.focus();
+    }
+  });
+
+  els.applyBulkTopicsBtn.addEventListener('click', () => {
+    const lines = els.bulkTopicsInput.value
+      .split(/\r?\n/)
+      .map((line) => line.replace(/^\s*(?:[-*]|\d+[.)])\s+/, '').trim())
+      .filter(Boolean);
+
+    if (lines.length === 0) {
+      els.bulkTopicsInput.focus();
+      return;
+    }
+
+    const existingRows = [...els.topicRows.querySelectorAll('.topic-row-card')];
+    if (existingRows.length === 1) {
+      const firstTitle = existingRows[0].querySelector('[data-topic-field="title"]')?.value.trim();
+      const firstDesc = existingRows[0].querySelector('[data-topic-field="description"]')?.value.trim();
+      if (!firstTitle && !firstDesc) {
+        existingRows[0].remove();
+      }
+    }
+
+    for (const line of lines) {
+      addTopicRow({ title: line.slice(0, 140) });
+    }
+    els.bulkTopicsInput.value = '';
+    els.bulkTopicsPanel.hidden = true;
+    els.toggleBulkTopicsBtn.setAttribute('aria-expanded', 'false');
     clearError(els.assignError);
-    renderAssigneeCheckboxes();
-    els.assignDialog.showModal();
   });
 
   for (const radio of els.assignForm.querySelectorAll('input[name="assignmentType"]')) {
@@ -1472,11 +1935,23 @@ function wireEvents() {
     if (!validateFormBeforeSubmit(els.assignForm)) return;
 
     const formData = new FormData(els.assignForm);
+    const technology = String(formData.get('technology') || '').trim();
     const assignmentType = formData.get('assignmentType');
     const assigneeIds = formData.getAll('assigneeIds').map(Number);
 
+    const topics = [...els.topicRows.querySelectorAll('.topic-row-card')].map((row) => ({
+      title: row.querySelector('[data-topic-field="title"]')?.value.trim() || '',
+      description: row.querySelector('[data-topic-field="description"]')?.value.trim() || ''
+    }));
+
+    if (topics.length === 0 || topics.some((t) => t.title.length < 2)) {
+      showError(els.assignError, 'Enter at least one topic (minimum 2 characters per topic).');
+      els.topicRows.querySelector('[data-topic-field="title"]')?.focus();
+      return;
+    }
+
     if (assignmentType === 'individual' && assigneeIds.length === 0) {
-      showError(els.assignError, 'Select at least one team member for an individual assignment.');
+      showError(els.assignError, 'Select at least one learner for an individual assignment.');
       els.assigneeCheckboxes.querySelector('input[type="checkbox"]')?.focus();
       return;
     }
@@ -1486,8 +1961,8 @@ function wireEvents() {
         const result = await api('/api/tasks', {
           method: 'POST',
           body: JSON.stringify({
-            title: formData.get('title'),
-            description: formData.get('description'),
+            technology,
+            topics,
             assignmentType,
             priority: formData.get('priority'),
             dueDate: formData.get('dueDate'),
@@ -1495,7 +1970,9 @@ function wireEvents() {
           })
         });
         await closeDialogSmoothly(els.assignDialog);
-        notify(`Assigned "${result.task.title}" to ${result.assignedCount} team member(s).`);
+        notify(
+          `Assigned ${result.createdCount} topic(s) under "${result.technology}" to ${result.assignedCount} learner(s).`
+        );
         await loadWorkspaceData();
       } catch (err) {
         showError(els.assignError, err.message);
@@ -1514,6 +1991,7 @@ function wireEvents() {
         await api(`/api/tasks/${state.editingTaskId}`, {
           method: 'PATCH',
           body: JSON.stringify({
+            technology: formData.get('technology'),
             title: formData.get('title'),
             description: formData.get('description'),
             priority: formData.get('priority'),
@@ -1521,7 +1999,7 @@ function wireEvents() {
           })
         });
         await closeDialogSmoothly(els.editTaskDialog);
-        notify('Task updated.');
+        notify('Topic updated.');
         await loadWorkspaceData();
       } catch (err) {
         showError(els.editTaskError, err.message);
@@ -1533,17 +2011,17 @@ function wireEvents() {
     e.preventDefault();
     clearError(els.progressError);
     await withSubmitting(els.progressForm, async () => {
-      const formData = new FormData(els.progressForm);
+      const status = els.progressCoveredCheckbox.checked ? 'completed' : 'pending';
       try {
         await api(`/api/assignments/${state.editingAssignmentId}`, {
           method: 'PATCH',
           body: JSON.stringify({
-            status: formData.get('status'),
-            progressNote: formData.get('progressNote')
+            status,
+            progressNote: els.progressNote.value
           })
         });
         await closeDialogSmoothly(els.progressDialog);
-        notify('Task progress saved.');
+        notify('Topic notes and coverage saved.');
         await loadWorkspaceData();
       } catch (err) {
         showError(els.progressError, err.message);
