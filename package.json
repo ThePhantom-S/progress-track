@@ -1,0 +1,19 @@
+{
+  "name": "team-progress-tracker",
+  "version": "1.0.0",
+  "description": "Team progress tracker with leader/admin individual and general task assignments and member completion tracking.",
+  "type": "module",
+  "scripts": {
+    "start": "node --no-warnings server.js",
+    "dev": "node --no-warnings --watch server.js",
+    "db:setup": "node --no-warnings scripts/setup-db.js",
+    "db:reset": "node --no-warnings scripts/setup-db.js --reset",
+    "db:setup:supabase": "node --no-warnings scripts/setup-supabase.js",
+    "db:setup:postgres": "node --no-warnings scripts/setup-postgres.js",
+    "test": "node --no-warnings --test tests/app.test.js"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.120.0",
+    "pg": "^8.23.1"
+  }
+}

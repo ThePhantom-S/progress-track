@@ -1,0 +1,771 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Team Progress Tracker</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232155cd'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='sans-serif' font-size='14' font-weight='bold' fill='white'%3EPT%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="live-status" class="toast-region" role="status" aria-live="polite"></div>
+  <div id="field-announcer" class="visually-hidden" aria-live="polite"></div>
+
+  <!-- Initial Boot Loader (prevents flash of login screen before session check) -->
+  <div id="boot-loader" class="boot-loader" role="status" aria-live="polite">
+    <div class="boot-loader-card">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 11l3 3L22 4"/>
+          <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
+        </svg>
+      </span>
+      <span class="spinner" aria-hidden="true"></span>
+      <p class="muted small">Loading workspace…</p>
+    </div>
+  </div>
+
+  <!-- Unauthenticated / First-Run Setup View -->
+  <main id="auth-view" class="auth-shell" hidden>
+    <section class="auth-card" aria-labelledby="auth-title">
+      <div class="brand-lockup">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 11l3 3L22 4"/>
+            <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
+          </svg>
+        </span>
+        <div>
+          <h1 id="auth-title" tabindex="-1">Team Progress Tracker</h1>
+          <p class="muted" id="auth-subtitle">Assign individual or team-wide work and track completion progress.</p>
+        </div>
+      </div>
+
+      <p id="db-error-banner" class="form-error" role="alert" hidden></p>
+
+      <!-- First-Run Setup (shown only when database has 0 users) -->
+      <section id="setup-panel" aria-labelledby="setup-heading" hidden>
+        <div class="setup-banner">
+          <h2 id="setup-heading" tabindex="-1">Initial Workspace Setup</h2>
+          <p class="muted small">Create the first Leader or Admin account to initialize your team workspace.</p>
+        </div>
+
+        <form id="setup-form" class="stack-form" aria-labelledby="setup-heading" novalidate>
+          <div class="field">
+            <label for="setup-name">Full name <span aria-hidden="true">*</span></label>
+            <input
+              type="text"
+              id="setup-name"
+              name="name"
+              autocomplete="name"
+              minlength="2"
+              maxlength="100"
+              enterkeyhint="next"
+              data-error="setup-name-error"
+              required
+            >
+            <p id="setup-name-error" class="field-error" hidden></p>
+          </div>
+
+          <div class="field">
+            <label for="setup-email">Email address <span aria-hidden="true">*</span></label>
+            <span id="setup-email-hint" class="hint">Format: name@example.com</span>
+            <input
+              type="email"
+              id="setup-email"
+              name="email"
+              autocomplete="username"
+              inputmode="email"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+              maxlength="254"
+              enterkeyhint="next"
+              aria-describedby="setup-email-hint"
+              data-error="setup-email-error"
+              required
+            >
+            <p id="setup-email-error" class="field-error" hidden></p>
+          </div>
+
+          <div class="field">
+            <label for="setup-password">Password <span aria-hidden="true">*</span></label>
+            <span id="setup-password-hint" class="hint">Minimum 8 characters.</span>
+            <div class="password-row">
+              <input
+                type="password"
+                id="setup-password"
+                name="password"
+                autocomplete="new-password"
+                aria-describedby="setup-password-hint"
+                data-error="setup-password-error"
+                minlength="8"
+                maxlength="128"
+                enterkeyhint="done"
+                required
+              >
+              <button
+                type="button"
+                id="toggle-setup-password"
+                class="btn-ghost btn-compact password-toggle"
+                data-toggle-password="setup-password"
+                aria-pressed="false"
+                aria-label="Show password"
+              >
+                Show
+              </button>
+            </div>
+            <p id="setup-password-error" class="field-error" hidden></p>
+          </div>
+
+          <fieldset class="radio-fieldset">
+            <legend>Initial Role</legend>
+            <div class="radio-options radio-inline">
+              <div class="radio-item">
+                <input type="radio" id="setup-role-leader" name="role" value="leader" checked>
+                <label for="setup-role-leader">Leader / Mentor</label>
+              </div>
+              <div class="radio-item">
+                <input type="radio" id="setup-role-admin" name="role" value="admin">
+                <label for="setup-role-admin">Admin</label>
+              </div>
+            </div>
+          </fieldset>
+
+          <p id="setup-error" class="form-error" role="alert" hidden></p>
+
+          <button type="submit" class="btn-primary" data-busy-label="Creating account…">
+            Create Account &amp; Start
+          </button>
+        </form>
+      </section>
+
+      <!-- Standard Auth Panel -->
+      <div id="standard-auth-panel" hidden>
+        <div class="segmented-tabs" role="tablist" aria-label="Authentication mode">
+          <button
+            type="button"
+            role="tab"
+            id="tab-login"
+            tabindex="0"
+            aria-selected="true"
+          >
+            Sign In
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="tab-register"
+            tabindex="-1"
+            aria-selected="false"
+          >
+            Join as Member
+          </button>
+        </div>
+
+        <div id="panel-login" class="auth-panel" role="tabpanel" aria-labelledby="tab-login">
+          <form id="login-form" class="stack-form" aria-labelledby="tab-login" novalidate>
+            <div class="field">
+              <label for="login-email">Email address <span aria-hidden="true">*</span></label>
+              <input
+                type="email"
+                id="login-email"
+                name="email"
+                autocomplete="username"
+                inputmode="email"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
+                maxlength="254"
+                enterkeyhint="next"
+                data-error="login-email-error"
+                required
+              >
+              <p id="login-email-error" class="field-error" hidden></p>
+            </div>
+
+            <div class="field">
+              <label for="login-password">Password <span aria-hidden="true">*</span></label>
+              <div class="password-row">
+                <input
+                  type="password"
+                  id="login-password"
+                  name="password"
+                  autocomplete="current-password"
+                  enterkeyhint="done"
+                  data-error="login-password-error"
+                  required
+                >
+                <button
+                  type="button"
+                  id="toggle-login-password"
+                  class="btn-ghost btn-compact password-toggle"
+                  data-toggle-password="login-password"
+                  aria-pressed="false"
+                  aria-label="Show password"
+                >
+                  Show
+                </button>
+              </div>
+              <p id="login-password-error" class="field-error" hidden></p>
+            </div>
+
+            <p id="login-error" class="form-error" role="alert" hidden></p>
+
+            <button type="submit" class="btn-primary" data-busy-label="Signing in…">Sign In</button>
+
+            <p class="auth-switch muted small">
+              New to the team?
+              <button type="button" id="switch-to-register" class="btn-link">Join as Member</button>
+            </p>
+          </form>
+        </div>
+
+        <div id="panel-register" class="auth-panel" role="tabpanel" aria-labelledby="tab-register" hidden>
+          <form id="register-form" class="stack-form" aria-labelledby="tab-register" novalidate>
+            <div class="field">
+              <label for="reg-name">Full name <span aria-hidden="true">*</span></label>
+              <input
+                type="text"
+                id="reg-name"
+                name="name"
+                autocomplete="name"
+                enterkeyhint="next"
+                minlength="2"
+                maxlength="100"
+                data-error="reg-name-error"
+                required
+              >
+              <p id="reg-name-error" class="field-error" hidden></p>
+            </div>
+
+            <div class="field">
+              <label for="reg-email">Email address <span aria-hidden="true">*</span></label>
+              <span id="reg-email-hint" class="hint">Format: name@example.com</span>
+              <input
+                type="email"
+                id="reg-email"
+                name="email"
+                autocomplete="username"
+                inputmode="email"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
+                maxlength="254"
+                enterkeyhint="next"
+                aria-describedby="reg-email-hint"
+                data-error="reg-email-error"
+                required
+              >
+              <p id="reg-email-error" class="field-error" hidden></p>
+            </div>
+
+            <div class="field">
+              <label for="reg-password">Password <span aria-hidden="true">*</span></label>
+              <span id="reg-password-hint" class="hint">Minimum 8 characters. New registrations join as a Team Member.</span>
+              <div class="password-row">
+                <input
+                  type="password"
+                  id="reg-password"
+                  name="password"
+                  autocomplete="new-password"
+                  aria-describedby="reg-password-hint"
+                  data-error="reg-password-error"
+                  minlength="8"
+                  maxlength="128"
+                  enterkeyhint="done"
+                  required
+                >
+                <button
+                  type="button"
+                  id="toggle-reg-password"
+                  class="btn-ghost btn-compact password-toggle"
+                  data-toggle-password="reg-password"
+                  aria-pressed="false"
+                  aria-label="Show password"
+                >
+                  Show
+                </button>
+              </div>
+              <p id="reg-password-error" class="field-error" hidden></p>
+            </div>
+
+            <p id="register-error" class="form-error" role="alert" hidden></p>
+
+            <button type="submit" class="btn-primary" data-busy-label="Creating account…">
+              Create Member Account
+            </button>
+
+            <p class="auth-switch muted small">
+              Already have an account?
+              <button type="button" id="switch-to-login" class="btn-link">Sign In</button>
+            </p>
+          </form>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Authenticated Workspace -->
+  <div id="workspace-view" class="app-shell" hidden>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a class="brand-lockup brand-link" href="/my-tasks" data-view="my-tasks">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 11l3 3L22 4"/>
+              <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
+            </svg>
+          </span>
+          <div>
+            <span class="brand-name">Team Progress Tracker</span>
+            <p class="muted small" id="header-subtitle">Workspace</p>
+          </div>
+        </a>
+
+        <div class="topbar-actions">
+          <div class="user-chip">
+            <span id="current-user-avatar" class="user-avatar" aria-hidden="true">U</span>
+            <span id="current-user-name" class="user-name">User</span>
+            <span id="current-user-role" class="role-badge">Member</span>
+          </div>
+          <button type="button" id="open-assign-btn" class="btn-primary" hidden>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true">
+              <path d="M12 5v14M5 12h14"/>
+            </svg>
+            <span>Assign Task</span>
+          </button>
+          <button type="button" id="logout-btn" class="btn-ghost">
+            Sign Out
+          </button>
+        </div>
+      </div>
+
+      <nav class="main-nav" aria-label="Workspace sections">
+        <a class="nav-tab is-active" href="/my-tasks" data-view="my-tasks" aria-current="page">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="5" width="6" height="6" rx="1"/>
+            <path d="m3 17 2 2 4-4"/>
+            <path d="M13 6h8M13 12h8M13 18h8"/>
+          </svg>
+          <span>My Tasks &amp; Progress</span>
+        </a>
+        <a class="nav-tab" href="/team" data-view="team">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>
+            <circle cx="9" cy="7" r="4"/>
+            <path d="M22 21v-2a4 4 0 0 0-3-3.87"/>
+            <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+          </svg>
+          <span>Team Progress</span>
+        </a>
+        <a class="nav-tab" href="/completed" data-view="completed">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/>
+            <path d="m9 11 3 3L22 4"/>
+          </svg>
+          <span>Completed Log</span>
+        </a>
+      </nav>
+    </header>
+
+    <main id="workspace-main" class="workspace-main">
+      <!-- My Tasks View -->
+      <section id="view-my-tasks" class="view-section" aria-labelledby="my-tasks-heading">
+        <div class="section-header">
+          <div>
+            <h1 id="my-tasks-heading" tabindex="-1">My Tasks &amp; Progress</h1>
+            <p class="muted">Track your assigned work, update statuses, and mark completed milestones.</p>
+          </div>
+        </div>
+
+        <section class="stats-grid" aria-label="My progress summary">
+          <article class="stat-card stat-card-wide stat-card-hero">
+            <div class="hero-stat-layout">
+              <div class="progress-ring-wrapper">
+                <progress id="my-progress-bar" class="progress-ring" value="0" max="100" aria-label="My completion rate"></progress>
+                <div id="my-completion-pct" class="progress-ring-content" aria-hidden="true">0%</div>
+              </div>
+              <div class="hero-stat-copy">
+                <h2>Completion Rate</h2>
+                <p id="my-progress-caption" class="hero-stat-caption">0 of 0 assigned tasks completed</p>
+              </div>
+            </div>
+          </article>
+          <article class="stat-card stat-card-pending">
+            <h2>Pending</h2>
+            <p id="my-pending-count" class="stat-figure">0</p>
+          </article>
+          <article class="stat-card stat-card-active">
+            <h2>In Progress</h2>
+            <p id="my-inprogress-count" class="stat-figure">0</p>
+          </article>
+          <article class="stat-card stat-card-done">
+            <h2>Completed</h2>
+            <p id="my-completed-count" class="stat-figure">0</p>
+          </article>
+        </section>
+
+        <search class="filter-bar">
+          <form id="my-filter-form" class="filter-form">
+            <div class="filter-group">
+              <label for="my-search-input">Search tasks</label>
+              <input type="search" id="my-search-input" name="q" placeholder="Filter by title or note...">
+            </div>
+            <div class="filter-group">
+              <label for="my-status-filter">Status</label>
+              <select id="my-status-filter" name="status">
+                <option value="all">All statuses</option>
+                <option value="pending">Pending</option>
+                <option value="in_progress">In Progress</option>
+                <option value="completed">Completed</option>
+              </select>
+            </div>
+            <div class="filter-group">
+              <label for="my-type-filter">Assignment type</label>
+              <select id="my-type-filter" name="type">
+                <option value="all">All types</option>
+                <option value="general">General (Everyone)</option>
+                <option value="individual">Individual</option>
+              </select>
+            </div>
+          </form>
+        </search>
+
+        <div id="my-tasks-list" class="task-list" aria-live="polite"></div>
+      </section>
+
+      <!-- Team Progress View -->
+      <section id="view-team" class="view-section" aria-labelledby="team-heading" hidden>
+        <div class="section-header">
+          <div>
+            <h1 id="team-heading" tabindex="-1">Team Progress</h1>
+            <p class="muted" id="team-subtitle">Monitor team completion across general and individual assignments.</p>
+          </div>
+          <div class="header-buttons">
+            <button type="button" id="open-add-member-btn" class="btn-secondary" hidden>
+              + Add Team Member
+            </button>
+          </div>
+        </div>
+
+        <section class="stats-grid" aria-label="Team summary">
+          <article class="stat-card stat-card-wide stat-card-hero">
+            <div class="hero-stat-layout">
+              <div class="progress-ring-wrapper">
+                <progress id="team-progress-bar" class="progress-ring" value="0" max="100" aria-label="Overall team completion rate"></progress>
+                <div id="team-completion-pct" class="progress-ring-content" aria-hidden="true">0%</div>
+              </div>
+              <div class="hero-stat-copy">
+                <h2>Overall Team Completion</h2>
+                <p id="team-progress-caption" class="hero-stat-caption">0 of 0 member assignments completed</p>
+              </div>
+            </div>
+          </article>
+          <article class="stat-card stat-card-active">
+            <h2>Team Members</h2>
+            <p id="team-member-count" class="stat-figure">0</p>
+          </article>
+          <article class="stat-card">
+            <h2>Active Tasks</h2>
+            <p id="team-task-count" class="stat-figure">0</p>
+          </article>
+        </section>
+
+        <section class="panel" aria-labelledby="members-panel-heading">
+          <h2 id="members-panel-heading">Members &amp; Individual Progress</h2>
+          <div id="team-members-grid" class="member-grid"></div>
+        </section>
+
+        <section class="panel" aria-labelledby="team-tasks-heading">
+          <div class="panel-header">
+            <h2 id="team-tasks-heading">Assigned Work Board</h2>
+            <search>
+              <form id="team-filter-form" class="inline-filter">
+                <label for="team-type-filter" class="visually-hidden">Filter assignment type</label>
+                <select id="team-type-filter" name="type">
+                  <option value="all">All assignments</option>
+                  <option value="general">General (Everyone)</option>
+                  <option value="individual">Individual</option>
+                </select>
+              </form>
+            </search>
+          </div>
+          <div id="team-tasks-list" class="task-list"></div>
+        </section>
+      </section>
+
+      <!-- Completed Log View -->
+      <section id="view-completed" class="view-section" aria-labelledby="completed-heading" hidden>
+        <div class="section-header">
+          <div>
+            <h1 id="completed-heading" tabindex="-1">Completed Tasks Log</h1>
+            <p class="muted">A permanent record of every task you have completed and when you finished it.</p>
+          </div>
+        </div>
+        <div id="completed-tasks-list" class="task-list"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Dialog: Assign New Work (Leader/Admin only) -->
+  <dialog id="assign-task-dialog" closedby="any" aria-labelledby="assign-dialog-title">
+    <div class="dialog-header">
+      <h1 id="assign-dialog-title">Assign New Work</h1>
+      <button type="button" class="btn-ghost btn-compact dialog-close-btn" data-close-dialog="assign-task-dialog" aria-label="Close dialog">
+        Close
+      </button>
+    </div>
+
+    <form id="assign-task-form" class="stack-form" novalidate>
+      <div class="field">
+        <label for="task-title">Task title <span aria-hidden="true">*</span></label>
+        <input type="text" id="task-title" name="title" minlength="2" maxlength="140" data-error="task-title-error" autofocus required>
+        <p id="task-title-error" class="field-error" hidden></p>
+      </div>
+
+      <div class="field">
+        <label for="task-description">Instructions / description</label>
+        <textarea id="task-description" name="description" rows="3" maxlength="2000"></textarea>
+      </div>
+
+      <fieldset class="radio-fieldset">
+        <legend>Assignment Scope <span aria-hidden="true">*</span></legend>
+        <div class="radio-options">
+          <div class="radio-item">
+            <input type="radio" id="scope-general" name="assignmentType" value="general" checked>
+            <label for="scope-general">General (Everyone on the team)</label>
+          </div>
+          <div class="radio-item">
+            <input type="radio" id="scope-individual" name="assignmentType" value="individual">
+            <label for="scope-individual">Individual (Specific member(s))</label>
+          </div>
+        </div>
+      </fieldset>
+
+      <fieldset id="assignee-picker" class="checkbox-fieldset" hidden>
+        <legend>Select Assignees <span aria-hidden="true">*</span></legend>
+        <div id="assignee-checkboxes" class="checkbox-grid"></div>
+      </fieldset>
+
+      <fieldset class="radio-fieldset">
+        <legend>Priority</legend>
+        <div class="radio-options radio-inline">
+          <div class="radio-item">
+            <input type="radio" id="prio-low" name="priority" value="low">
+            <label for="prio-low">Low</label>
+          </div>
+          <div class="radio-item">
+            <input type="radio" id="prio-medium" name="priority" value="medium" checked>
+            <label for="prio-medium">Medium</label>
+          </div>
+          <div class="radio-item">
+            <input type="radio" id="prio-high" name="priority" value="high">
+            <label for="prio-high">High</label>
+          </div>
+        </div>
+      </fieldset>
+
+      <div class="field">
+        <label for="task-due-date">Due date (optional)</label>
+        <input type="date" id="task-due-date" name="dueDate">
+      </div>
+
+      <p id="assign-error" class="form-error" role="alert" hidden></p>
+
+      <div class="dialog-actions">
+        <button type="button" class="btn-ghost" data-close-dialog="assign-task-dialog">Cancel</button>
+        <button type="submit" class="btn-primary" data-busy-label="Assigning…">Assign Task</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Dialog: Edit Task (Leader/Admin only) -->
+  <dialog id="edit-task-dialog" closedby="any" aria-labelledby="edit-task-dialog-title">
+    <div class="dialog-header">
+      <h1 id="edit-task-dialog-title">Edit Task</h1>
+      <button type="button" class="btn-ghost btn-compact dialog-close-btn" data-close-dialog="edit-task-dialog" aria-label="Close dialog">
+        Close
+      </button>
+    </div>
+
+    <form id="edit-task-form" class="stack-form" novalidate>
+      <div class="field">
+        <label for="edit-task-title">Task title <span aria-hidden="true">*</span></label>
+        <input type="text" id="edit-task-title" name="title" minlength="2" maxlength="140" data-error="edit-task-title-error" autofocus required>
+        <p id="edit-task-title-error" class="field-error" hidden></p>
+      </div>
+
+      <div class="field">
+        <label for="edit-task-description">Instructions / description</label>
+        <textarea id="edit-task-description" name="description" rows="3" maxlength="2000"></textarea>
+      </div>
+
+      <fieldset class="radio-fieldset">
+        <legend>Priority</legend>
+        <div class="radio-options radio-inline">
+          <div class="radio-item">
+            <input type="radio" id="edit-prio-low" name="priority" value="low">
+            <label for="edit-prio-low">Low</label>
+          </div>
+          <div class="radio-item">
+            <input type="radio" id="edit-prio-medium" name="priority" value="medium">
+            <label for="edit-prio-medium">Medium</label>
+          </div>
+          <div class="radio-item">
+            <input type="radio" id="edit-prio-high" name="priority" value="high">
+            <label for="edit-prio-high">High</label>
+          </div>
+        </div>
+      </fieldset>
+
+      <div class="field">
+        <label for="edit-task-due-date">Due date (optional)</label>
+        <input type="date" id="edit-task-due-date" name="dueDate">
+      </div>
+
+      <p id="edit-task-error" class="form-error" role="alert" hidden></p>
+
+      <div class="dialog-actions">
+        <button type="button" class="btn-ghost" data-close-dialog="edit-task-dialog">Cancel</button>
+        <button type="submit" class="btn-primary" data-busy-label="Saving…">Save Changes</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Dialog: Update Member Task Status & Note -->
+  <dialog id="progress-dialog" closedby="any" aria-labelledby="progress-dialog-title">
+    <div class="dialog-header">
+      <h1 id="progress-dialog-title">Update Task Progress</h1>
+      <button type="button" class="btn-ghost btn-compact dialog-close-btn" data-close-dialog="progress-dialog" aria-label="Close dialog">
+        Close
+      </button>
+    </div>
+
+    <form id="progress-form" class="stack-form">
+      <p id="progress-task-name" class="dialog-subtitle"></p>
+
+      <fieldset class="radio-fieldset">
+        <legend>Status</legend>
+        <div class="radio-options radio-inline">
+          <div class="radio-item">
+            <input type="radio" id="status-pending" name="status" value="pending">
+            <label for="status-pending">Pending</label>
+          </div>
+          <div class="radio-item">
+            <input type="radio" id="status-in-progress" name="status" value="in_progress">
+            <label for="status-in-progress">In Progress</label>
+          </div>
+          <div class="radio-item">
+            <input type="radio" id="status-completed" name="status" value="completed">
+            <label for="status-completed">Completed</label>
+          </div>
+        </div>
+      </fieldset>
+
+      <div class="field">
+        <label for="progress-note">Progress / completion note</label>
+        <textarea id="progress-note" name="progressNote" rows="3" maxlength="1000" placeholder="Add details about what you finished or any blockers..."></textarea>
+      </div>
+
+      <p id="progress-error" class="form-error" role="alert" hidden></p>
+
+      <div class="dialog-actions">
+        <button type="button" class="btn-ghost" data-close-dialog="progress-dialog">Cancel</button>
+        <button type="submit" class="btn-primary" data-busy-label="Saving…">Save Progress</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Dialog: Add Team Member (Leader/Admin only) -->
+  <dialog id="add-member-dialog" closedby="any" aria-labelledby="add-member-title">
+    <div class="dialog-header">
+      <h1 id="add-member-title">Add Team Account</h1>
+      <button type="button" class="btn-ghost btn-compact dialog-close-btn" data-close-dialog="add-member-dialog" aria-label="Close dialog">
+        Close
+      </button>
+    </div>
+
+    <form id="add-member-form" class="stack-form" autocomplete="off" novalidate>
+      <div class="field">
+        <label for="member-name">Full name <span aria-hidden="true">*</span></label>
+        <input type="text" id="member-name" name="name" autocomplete="off" minlength="2" maxlength="100" data-error="member-name-error" autofocus required>
+        <p id="member-name-error" class="field-error" hidden></p>
+      </div>
+
+      <div class="field">
+        <label for="member-email">Email address <span aria-hidden="true">*</span></label>
+        <input type="email" id="member-email" name="email" autocomplete="off" inputmode="email" autocorrect="off" autocapitalize="none" spellcheck="false" maxlength="254" data-error="member-email-error" required>
+        <p id="member-email-error" class="field-error" hidden></p>
+      </div>
+
+      <div class="field">
+        <label for="member-password">Temporary password <span aria-hidden="true">*</span></label>
+        <span id="member-password-hint" class="hint">Minimum 8 characters.</span>
+        <div class="password-row">
+          <input type="password" id="member-password" name="password" autocomplete="new-password" minlength="8" maxlength="128" aria-describedby="member-password-hint" data-error="member-password-error" required>
+          <button
+            type="button"
+            id="toggle-member-password"
+            class="btn-ghost btn-compact password-toggle"
+            data-toggle-password="member-password"
+            aria-pressed="false"
+            aria-label="Show password"
+          >
+            Show
+          </button>
+        </div>
+        <p id="member-password-error" class="field-error" hidden></p>
+      </div>
+
+      <fieldset class="radio-fieldset">
+        <legend>Role</legend>
+        <div class="radio-options radio-inline">
+          <div class="radio-item">
+            <input type="radio" id="role-member" name="role" value="member" checked>
+            <label for="role-member">Member</label>
+          </div>
+          <div class="radio-item">
+            <input type="radio" id="role-leader" name="role" value="leader">
+            <label for="role-leader">Leader / Mentor</label>
+          </div>
+          <div class="radio-item">
+            <input type="radio" id="role-admin" name="role" value="admin">
+            <label for="role-admin">Admin</label>
+          </div>
+        </div>
+      </fieldset>
+
+      <p id="add-member-error" class="form-error" role="alert" hidden></p>
+
+      <div class="dialog-actions">
+        <button type="button" class="btn-ghost" data-close-dialog="add-member-dialog">Cancel</button>
+        <button type="submit" class="btn-primary" data-busy-label="Creating…">Create Account</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Dialog: Confirm Task Deletion -->
+  <dialog id="confirm-delete-dialog" closedby="any" aria-labelledby="confirm-delete-title">
+    <div class="dialog-header">
+      <h1 id="confirm-delete-title">Delete Task</h1>
+      <button type="button" class="btn-ghost btn-compact dialog-close-btn" data-close-dialog="confirm-delete-dialog" aria-label="Close dialog">
+        Close
+      </button>
+    </div>
+
+    <p id="confirm-delete-message" class="muted">
+      Are you sure you want to delete this task? This will remove all member assignments for it.
+    </p>
+
+    <div class="dialog-actions">
+      <button type="button" class="btn-ghost" data-close-dialog="confirm-delete-dialog">Cancel</button>
+      <button type="button" id="confirm-delete-btn" class="btn-danger" data-busy-label="Deleting…">
+        Delete Task
+      </button>
+    </div>
+  </dialog>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
