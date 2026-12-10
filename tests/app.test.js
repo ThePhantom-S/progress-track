@@ -420,11 +420,12 @@ for (const mode of ['sqlite', 'supabase']) {
       });
       assert.equal(emptyTopicsRes.status, 400);
 
-      // Leader assigns multiple topics under a technology to everyone
+      // Leader assigns multiple topics under a technology and phase to everyone
       const generalRes = await request(ctx.baseUrl, '/api/tasks', {
         method: 'POST',
         cookie: leaderCookie,
         body: {
+          phase: 'Phase 1',
           technology: 'DSA - Arrays',
           topics: [
             { title: 'Two Sum & Hashing', description: 'Practice hash map lookup.' },
@@ -436,6 +437,7 @@ for (const mode of ['sqlite', 'supabase']) {
         }
       });
       assert.equal(generalRes.status, 201);
+      assert.equal(generalRes.data.phase, 'Phase 1');
       assert.equal(generalRes.data.technology, 'DSA - Arrays');
       assert.equal(generalRes.data.createdCount, 2);
       assert.equal(generalRes.data.assignedCount, 2);
@@ -456,17 +458,19 @@ for (const mode of ['sqlite', 'supabase']) {
       assert.equal(indivRes.data.createdCount, 1);
       assert.equal(indivRes.data.assignedCount, 1);
 
-      // Admin edits the topic's technology and title
+      // Admin edits the topic's phase, technology, and title
       const editRes = await request(ctx.baseUrl, `/api/tasks/${indivRes.data.task.id}`, {
         method: 'PATCH',
         cookie: adminCookie,
         body: {
+          phase: 'Phase 2',
           technology: 'PostgreSQL Internals',
           title: 'Composite & Partial Indexes',
           priority: 'high'
         }
       });
       assert.equal(editRes.status, 200);
+      assert.equal(editRes.data.task.phase, 'Phase 2');
       assert.equal(editRes.data.task.technology, 'PostgreSQL Internals');
       assert.equal(editRes.data.task.title, 'Composite & Partial Indexes');
 
@@ -480,6 +484,7 @@ for (const mode of ['sqlite', 'supabase']) {
         (a) => a.title === 'Composite & Partial Indexes'
       );
       assert.ok(m1Indiv);
+      assert.equal(m1Indiv.phase, 'Phase 2');
       assert.equal(m1Indiv.technology, 'PostgreSQL Internals');
 
       // Member Two cannot update Member One's assignment
@@ -519,6 +524,9 @@ for (const mode of ['sqlite', 'supabase']) {
       assert.equal(pgTech.completed, 1);
       assert.equal(pgTech.total, 1);
       assert.equal(pgTech.completion_rate, 100);
+      const p2Progress = m1TeamCard.phase_progress.find((pp) => pp.phase === 'Phase 2');
+      assert.equal(p2Progress.completed, 1);
+      assert.equal(p2Progress.total, 1);
 
       // Member One unchecks the topic box
       const uncheckRes = await request(

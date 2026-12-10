@@ -90,6 +90,7 @@ const els = {
   toggleAllSheetsBtn: document.getElementById('toggle-all-sheets-btn'),
   myFilterForm: document.getElementById('my-filter-form'),
   mySearchInput: document.getElementById('my-search-input'),
+  myPhaseFilter: document.getElementById('my-phase-filter'),
   myTechFilter: document.getElementById('my-tech-filter'),
   myStatusFilter: document.getElementById('my-status-filter'),
   myTypeFilter: document.getElementById('my-type-filter'),
@@ -101,13 +102,16 @@ const els = {
   teamTaskCount: document.getElementById('team-task-count'),
   teamMembersGrid: document.getElementById('team-members-grid'),
   teamFilterForm: document.getElementById('team-filter-form'),
+  teamPhaseFilter: document.getElementById('team-phase-filter'),
   teamTechFilter: document.getElementById('team-tech-filter'),
   teamTypeFilter: document.getElementById('team-type-filter'),
   teamTasksList: document.getElementById('team-tasks-list'),
   completedTasksList: document.getElementById('completed-tasks-list'),
+  phaseSuggestions: document.getElementById('phase-suggestions'),
   technologySuggestions: document.getElementById('technology-suggestions'),
   assignDialog: document.getElementById('assign-task-dialog'),
   assignForm: document.getElementById('assign-task-form'),
+  taskPhase: document.getElementById('task-phase'),
   taskTechnology: document.getElementById('task-technology'),
   topicRows: document.getElementById('topic-rows'),
   addTopicRowBtn: document.getElementById('add-topic-row-btn'),
@@ -120,6 +124,7 @@ const els = {
   assigneeCheckboxes: document.getElementById('assignee-checkboxes'),
   editTaskDialog: document.getElementById('edit-task-dialog'),
   editTaskForm: document.getElementById('edit-task-form'),
+  editTaskPhase: document.getElementById('edit-task-phase'),
   editTaskTechnology: document.getElementById('edit-task-technology'),
   editTaskTitle: document.getElementById('edit-task-title'),
   editTaskDescription: document.getElementById('edit-task-description'),
@@ -127,6 +132,7 @@ const els = {
   editTaskError: document.getElementById('edit-task-error'),
   progressDialog: document.getElementById('progress-dialog'),
   progressForm: document.getElementById('progress-form'),
+  progressPhaseBadge: document.getElementById('progress-phase-badge'),
   progressTechBadge: document.getElementById('progress-tech-badge'),
   progressTaskName: document.getElementById('progress-task-name'),
   progressCoveredCheckbox: document.getElementById('progress-covered-checkbox'),
@@ -845,6 +851,20 @@ function renderHeader() {
   els.openAddMemberBtn.hidden = !manager;
 }
 
+function normalizePhaseName(name) {
+  const clean = typeof name === 'string' ? name.trim() : '';
+  return clean || 'General';
+}
+
+function comparePhaseNames(a, b) {
+  const normA = normalizePhaseName(a);
+  const normB = normalizePhaseName(b);
+  const aIsGeneral = normA.toLowerCase() === 'general';
+  const bIsGeneral = normB.toLowerCase() === 'general';
+  if (aIsGeneral !== bIsGeneral) return aIsGeneral ? 1 : -1;
+  return normA.localeCompare(normB, undefined, { numeric: true, sensitivity: 'base' });
+}
+
 function normalizeTechName(name) {
   const clean = typeof name === 'string' ? name.trim() : '';
   return clean || 'General';
@@ -865,6 +885,40 @@ function groupItemsByTechnology(items) {
     group.items.push(item);
   }
   return groups;
+}
+
+function groupItemsByPhaseAndTech(items) {
+  const phases = [];
+  const byPhase = new Map();
+  for (const item of items) {
+    const label = normalizePhaseName(item.phase);
+    const key = label.toLowerCase();
+    let phaseGroup = byPhase.get(key);
+    if (!phaseGroup) {
+      phaseGroup = { key, label, items: [] };
+      byPhase.set(key, phaseGroup);
+      phases.push(phaseGroup);
+    }
+    phaseGroup.items.push(item);
+  }
+  phases.sort((a, b) => comparePhaseNames(a.label, b.label));
+  return phases.map((phaseGroup) => ({
+    ...phaseGroup,
+    techGroups: groupItemsByTechnology(phaseGroup.items).map((tg) => ({
+      ...tg,
+      accordionKey: `${phaseGroup.key}::${tg.key}`
+    }))
+  }));
+}
+
+function getAllPhases(list) {
+  const seen = new Map();
+  for (const item of list) {
+    const label = normalizePhaseName(item.phase);
+    const key = label.toLowerCase();
+    if (!seen.has(key)) seen.set(key, label);
+  }
+  return [...seen.values()].sort(comparePhaseNames);
 }
 
 function getAllTechnologies(list) {
@@ -898,11 +952,25 @@ function syncSelectOptions(selectEl, options, allLabel) {
 }
 
 function renderTechnologyFiltersAndSuggestions() {
+  const myPhases = getAllPhases(state.myAssignments);
+  const allPhases = getAllPhases([...state.teamTasks, ...state.myAssignments]);
   const myTechs = getAllTechnologies(state.myAssignments);
   const allTechs = getAllTechnologies([...state.teamTasks, ...state.myAssignments]);
 
+  syncSelectOptions(els.myPhaseFilter, myPhases, 'All phases');
+  syncSelectOptions(els.teamPhaseFilter, allPhases, 'All phases');
   syncSelectOptions(els.myTechFilter, myTechs, 'All technologies');
   syncSelectOptions(els.teamTechFilter, allTechs, 'All technologies');
+
+  if (els.phaseSuggestions) {
+    const suggestedPhases = [...new Set(['Phase 1', ...allPhases, 'General'])];
+    els.phaseSuggestions.replaceChildren();
+    for (const phase of suggestedPhases) {
+      const opt = document.createElement('option');
+      opt.value = phase;
+      els.phaseSuggestions.append(opt);
+    }
+  }
 
   if (els.technologySuggestions) {
     els.technologySuggestions.replaceChildren();
@@ -933,7 +1001,7 @@ function renderMyProgressStats() {
 function syncExpandAllButton() {
   const btn = els.toggleAllSheetsBtn;
   if (!btn) return;
-  const detailsList = [...els.myTasksList.querySelectorAll(':scope > details.tech-sheet')];
+  const detailsList = [...els.myTasksList.querySelectorAll('details.tech-sheet')];
   if (detailsList.length === 0) {
     btn.hidden = true;
     return;
@@ -990,29 +1058,42 @@ function createTechAccordion({
 
 function renderMyTasksList() {
   const query = els.mySearchInput.value.trim().toLowerCase();
+  const phaseFilter = els.myPhaseFilter?.value || 'all';
   const techFilter = els.myTechFilter.value;
   const statusFilter = els.myStatusFilter.value;
   const typeFilter = els.myTypeFilter.value;
 
-  const fullTotalsByTech = new Map();
+  const fullTotalsByPhase = new Map();
+  const fullTotalsByPhaseTech = new Map();
   for (const item of state.myAssignments) {
-    const key = normalizeTechName(item.technology).toLowerCase();
-    if (!fullTotalsByTech.has(key)) {
-      fullTotalsByTech.set(key, { total: 0, completed: 0 });
+    const phaseKey = normalizePhaseName(item.phase).toLowerCase();
+    const techKey = normalizeTechName(item.technology).toLowerCase();
+    const phaseTechKey = `${phaseKey}::${techKey}`;
+    if (!fullTotalsByPhase.has(phaseKey)) {
+      fullTotalsByPhase.set(phaseKey, { total: 0, completed: 0 });
     }
-    const stat = fullTotalsByTech.get(key);
+    const phaseStat = fullTotalsByPhase.get(phaseKey);
+    phaseStat.total += 1;
+    if (item.status === 'completed') phaseStat.completed += 1;
+
+    if (!fullTotalsByPhaseTech.has(phaseTechKey)) {
+      fullTotalsByPhaseTech.set(phaseTechKey, { total: 0, completed: 0 });
+    }
+    const stat = fullTotalsByPhaseTech.get(phaseTechKey);
     stat.total += 1;
     if (item.status === 'completed') stat.completed += 1;
   }
 
   const filtered = state.myAssignments.filter((item) => {
+    const phaseKey = normalizePhaseName(item.phase).toLowerCase();
     const techKey = normalizeTechName(item.technology).toLowerCase();
+    if (phaseFilter !== 'all' && phaseKey !== phaseFilter) return false;
     if (techFilter !== 'all' && techKey !== techFilter) return false;
     if (statusFilter === 'completed' && item.status !== 'completed') return false;
     if (statusFilter === 'remaining' && item.status === 'completed') return false;
     if (typeFilter !== 'all' && item.assignment_type !== typeFilter) return false;
     if (query) {
-      const hay = `${item.technology} ${item.title} ${item.description} ${item.progress_note}`.toLowerCase();
+      const hay = `${item.phase || ''} ${item.technology} ${item.title} ${item.description} ${item.progress_note}`.toLowerCase();
       if (!hay.includes(query)) return false;
     }
     return true;
@@ -1029,25 +1110,58 @@ function renderMyTasksList() {
     return;
   }
 
-  const groups = groupItemsByTechnology(filtered);
-  for (const group of groups) {
-    const stat = fullTotalsByTech.get(group.key) || {
-      total: group.items.length,
-      completed: group.items.filter((i) => i.status === 'completed').length
+  const phaseGroups = groupItemsByPhaseAndTech(filtered);
+  for (const phaseGroup of phaseGroups) {
+    const phaseStat = fullTotalsByPhase.get(phaseGroup.key) || {
+      total: phaseGroup.items.length,
+      completed: phaseGroup.items.filter((i) => i.status === 'completed').length
     };
-    const details = createTechAccordion({
-      techKey: group.key,
-      techLabel: group.label,
-      coveredCount: stat.completed,
-      totalCount: stat.total,
-      collapsedSet: state.collapsedMyTechs,
-      onToggleSync: syncExpandAllButton
-    });
+    const phasePct =
+      phaseStat.total > 0 ? Math.round((phaseStat.completed / phaseStat.total) * 100) : 0;
 
-    const wrapper = el('div', 'table-wrapper');
-    wrapper.tabIndex = 0;
-    wrapper.setAttribute('role', 'region');
-    wrapper.setAttribute('aria-label', `${group.label} learning topics`);
+    const section = el('section', 'phase-section');
+    const headingId = `my-phase-heading-${phaseGroup.key.replace(/[^a-z0-9]+/g, '-')}`;
+    section.setAttribute('aria-labelledby', headingId);
+
+    const header = el('div', 'phase-section-header');
+    const heading = el('h2', 'phase-section-title', phaseGroup.label);
+    heading.id = headingId;
+    const meta = el('div', 'phase-section-meta');
+    const phaseBar = document.createElement('progress');
+    phaseBar.className = 'tech-progress-track';
+    phaseBar.max = 100;
+    phaseBar.value = phasePct;
+    phaseBar.setAttribute('aria-label', `${phaseGroup.label} coverage`);
+    meta.append(
+      phaseBar,
+      el(
+        'span',
+        'tech-progress-count',
+        `${phaseStat.completed} / ${phaseStat.total} covered (${phasePct}%)`
+      )
+    );
+    header.append(heading, meta);
+    section.append(header);
+
+    const sheetsWrap = el('div', 'phase-sheets');
+    for (const group of phaseGroup.techGroups) {
+      const stat = fullTotalsByPhaseTech.get(group.accordionKey) || {
+        total: group.items.length,
+        completed: group.items.filter((i) => i.status === 'completed').length
+      };
+      const details = createTechAccordion({
+        techKey: group.accordionKey,
+        techLabel: group.label,
+        coveredCount: stat.completed,
+        totalCount: stat.total,
+        collapsedSet: state.collapsedMyTechs,
+        onToggleSync: syncExpandAllButton
+      });
+
+      const wrapper = el('div', 'table-wrapper');
+      wrapper.tabIndex = 0;
+      wrapper.setAttribute('role', 'region');
+      wrapper.setAttribute('aria-label', `${group.label} learning topics`);
 
     const table = el('table', 'sheet-table');
     const thead = document.createElement('thead');
@@ -1148,10 +1262,14 @@ function renderMyTasksList() {
       tbody.append(tr);
     }
 
-    table.append(tbody);
-    wrapper.append(table);
-    details.append(wrapper);
-    els.myTasksList.append(details);
+      table.append(tbody);
+      wrapper.append(table);
+      details.append(wrapper);
+      sheetsWrap.append(details);
+    }
+
+    section.append(sheetsWrap);
+    els.myTasksList.append(section);
   }
 
   syncExpandAllButton();
@@ -1176,6 +1294,10 @@ function buildCoveredLogCard(item) {
   top.append(titleWrap);
 
   const badges = el('div', 'badge-row');
+  const phaseLabel = normalizePhaseName(item.phase);
+  if (phaseLabel.toLowerCase() !== 'general') {
+    badges.append(el('span', 'badge badge-phase', phaseLabel));
+  }
   badges.append(el('span', 'badge badge-tech', normalizeTechName(item.technology)));
   badges.append(
     el(
@@ -1332,10 +1454,13 @@ function renderTeamView() {
     els.teamMembersGrid.append(card);
   }
 
+  const phaseFilter = els.teamPhaseFilter?.value || 'all';
   const techFilter = els.teamTechFilter.value;
   const typeFilter = els.teamTypeFilter.value;
   const visibleTasks = state.teamTasks.filter((t) => {
+    const phaseKey = normalizePhaseName(t.phase).toLowerCase();
     const techKey = normalizeTechName(t.technology).toLowerCase();
+    if (phaseFilter !== 'all' && phaseKey !== phaseFilter) return false;
     if (techFilter !== 'all' && techKey !== techFilter) return false;
     if (typeFilter !== 'all' && t.assignment_type !== typeFilter) return false;
     return true;
@@ -1347,129 +1472,168 @@ function renderTeamView() {
     return;
   }
 
-  const groups = groupItemsByTechnology(visibleTasks);
-  for (const group of groups) {
-    const totalTopicAssigns = group.items.reduce((sum, t) => sum + (t.total_assignees || 0), 0);
-    const totalTopicCovered = group.items.reduce(
+  const phaseGroups = groupItemsByPhaseAndTech(visibleTasks);
+  for (const phaseGroup of phaseGroups) {
+    const phaseAssigns = phaseGroup.items.reduce((sum, t) => sum + (t.total_assignees || 0), 0);
+    const phaseCovered = phaseGroup.items.reduce(
       (sum, t) => sum + (t.completed_assignees || 0),
       0
     );
+    const phasePct = phaseAssigns > 0 ? Math.round((phaseCovered / phaseAssigns) * 100) : 0;
 
-    const details = createTechAccordion({
-      techKey: group.key,
-      techLabel: `${group.label} (${group.items.length} ${group.items.length === 1 ? 'topic' : 'topics'})`,
-      coveredCount: totalTopicCovered,
-      totalCount: totalTopicAssigns,
-      collapsedSet: state.collapsedTeamTechs
-    });
+    const section = el('section', 'phase-section');
+    const headingId = `team-phase-heading-${phaseGroup.key.replace(/[^a-z0-9]+/g, '-')}`;
+    section.setAttribute('aria-labelledby', headingId);
 
-    if (manager) {
-      const toolbar = el('div', 'tech-sheet-toolbar');
-      toolbar.append(
-        el(
-          'span',
-          'small muted',
-          `${group.items.length} topic(s) under ${group.label}`
-        )
+    const header = el('div', 'phase-section-header');
+    const heading = el('h3', 'phase-section-title', phaseGroup.label);
+    heading.id = headingId;
+    const phaseMeta = el('div', 'phase-section-meta');
+    const phaseBar = document.createElement('progress');
+    phaseBar.className = 'tech-progress-track';
+    phaseBar.max = 100;
+    phaseBar.value = phasePct;
+    phaseBar.setAttribute('aria-label', `${phaseGroup.label} team coverage`);
+    phaseMeta.append(
+      phaseBar,
+      el(
+        'span',
+        'tech-progress-count',
+        `${phaseGroup.items.length} ${phaseGroup.items.length === 1 ? 'topic' : 'topics'} · ${phasePct}%`
+      )
+    );
+    header.append(heading, phaseMeta);
+    section.append(header);
+
+    const sheetsWrap = el('div', 'phase-sheets');
+    for (const group of phaseGroup.techGroups) {
+      const totalTopicAssigns = group.items.reduce((sum, t) => sum + (t.total_assignees || 0), 0);
+      const totalTopicCovered = group.items.reduce(
+        (sum, t) => sum + (t.completed_assignees || 0),
+        0
       );
-      const addUnderTechBtn = el('button', 'btn-secondary btn-compact', `+ Add Topics to ${group.label}`);
-      addUnderTechBtn.type = 'button';
-      addUnderTechBtn.addEventListener('click', () => openAssignDialog(group.label));
-      toolbar.append(addUnderTechBtn);
-      details.append(toolbar);
-    }
 
-    const listWrap = el('div', 'team-topic-list');
-    for (const task of group.items) {
-      const allCompleted =
-        task.total_assignees > 0 && task.completed_assignees === task.total_assignees;
-      const hasProgress = !allCompleted && task.completed_assignees > 0;
-      const statusClass = allCompleted
-        ? 'is-completed'
-        : hasProgress
-          ? 'is-in_progress'
-          : 'is-pending';
-      const card = el('article', `task-card ${statusClass}`);
-
-      const top = el('div', 'task-top');
-      const info = el('div', 'task-title-wrap');
-      const titleRow = el('div', 'task-title-row');
-      if (allCompleted) {
-        const doneMark = el('span', 'task-done-icon');
-        doneMark.setAttribute('aria-hidden', 'true');
-        const icon = createSvgIcon('check', 14);
-        if (icon) doneMark.append(icon);
-        titleRow.append(doneMark);
-      }
-      titleRow.append(el('h3', 'task-title', task.title));
-      info.append(titleRow);
-      if (task.description) {
-        info.append(el('p', 'task-desc muted small', task.description));
-      }
-      top.append(info);
-
-      const badges = el('div', 'badge-row');
-      badges.append(
-        el(
-          'span',
-          `badge ${task.assignment_type === 'general' ? 'badge-general' : 'badge-individual'}`,
-          task.assignment_type === 'general' ? 'General (Everyone)' : 'Individual'
-        )
-      );
-      badges.append(el('span', `badge badge-priority-${task.priority}`, `Priority: ${task.priority}`));
-      badges.append(
-        createStatusBadge(
-          allCompleted ? 'completed' : hasProgress ? 'in_progress' : 'pending',
-          `${task.completed_assignees}/${task.total_assignees} covered (${task.completion_rate}%)`
-        )
-      );
-      top.append(badges);
-      card.append(top);
-
-      const meta = el('div', 'task-meta');
-      meta.append(el('span', null, `Assigned by: ${task.created_by_name}`));
-      if (task.due_date) {
-        meta.append(el('span', null, `Target: ${formatDate(task.due_date)}`));
-      }
-      card.append(meta);
-
-      if (task.assignees && task.assignees.length > 0) {
-        const table = el('div', 'assignee-table');
-        for (const a of task.assignees) {
-          const row = el(
-            'div',
-            a.status === 'completed' ? 'assignee-row is-completed' : 'assignee-row'
-          );
-          const left = el('span', null, a.user_name);
-          if (a.progress_note) {
-            left.textContent = `${a.user_name} — "${a.progress_note}"`;
-          }
-          const right = createStatusBadge(
-            a.status === 'completed' ? 'completed' : 'pending',
-            a.status === 'completed' ? 'Covered' : 'Remaining'
-          );
-          row.append(left, right);
-          table.append(row);
-        }
-        card.append(table);
-      }
+      const details = createTechAccordion({
+        techKey: group.accordionKey,
+        techLabel: `${group.label} (${group.items.length} ${group.items.length === 1 ? 'topic' : 'topics'})`,
+        coveredCount: totalTopicCovered,
+        totalCount: totalTopicAssigns,
+        collapsedSet: state.collapsedTeamTechs
+      });
 
       if (manager) {
-        const actions = el('div', 'task-actions');
-        const editBtn = createActionButton('btn-secondary btn-compact', 'edit', 'Edit Topic');
-        editBtn.addEventListener('click', () => openEditTaskDialog(task));
-
-        const delBtn = createActionButton('btn-danger btn-compact', 'trash', 'Delete Topic');
-        delBtn.addEventListener('click', () => openConfirmDeleteDialog(task));
-        actions.append(editBtn, delBtn);
-        card.append(actions);
+        const toolbar = el('div', 'tech-sheet-toolbar');
+        toolbar.append(
+          el(
+            'span',
+            'small muted',
+            `${group.items.length} topic(s) under ${group.label} · ${phaseGroup.label}`
+          )
+        );
+        const addUnderTechBtn = el('button', 'btn-secondary btn-compact', `+ Add Topics to ${group.label}`);
+        addUnderTechBtn.type = 'button';
+        addUnderTechBtn.addEventListener('click', () =>
+          openAssignDialog(group.label, phaseGroup.label)
+        );
+        toolbar.append(addUnderTechBtn);
+        details.append(toolbar);
       }
 
-      listWrap.append(card);
+      const listWrap = el('div', 'team-topic-list');
+      for (const task of group.items) {
+        const allCompleted =
+          task.total_assignees > 0 && task.completed_assignees === task.total_assignees;
+        const hasProgress = !allCompleted && task.completed_assignees > 0;
+        const statusClass = allCompleted
+          ? 'is-completed'
+          : hasProgress
+            ? 'is-in_progress'
+            : 'is-pending';
+        const card = el('article', `task-card ${statusClass}`);
+
+        const top = el('div', 'task-top');
+        const info = el('div', 'task-title-wrap');
+        const titleRow = el('div', 'task-title-row');
+        if (allCompleted) {
+          const doneMark = el('span', 'task-done-icon');
+          doneMark.setAttribute('aria-hidden', 'true');
+          const icon = createSvgIcon('check', 14);
+          if (icon) doneMark.append(icon);
+          titleRow.append(doneMark);
+        }
+        titleRow.append(el('h4', 'task-title', task.title));
+        info.append(titleRow);
+        if (task.description) {
+          info.append(el('p', 'task-desc muted small', task.description));
+        }
+        top.append(info);
+
+        const badges = el('div', 'badge-row');
+        badges.append(
+          el(
+            'span',
+            `badge ${task.assignment_type === 'general' ? 'badge-general' : 'badge-individual'}`,
+            task.assignment_type === 'general' ? 'General (Everyone)' : 'Individual'
+          )
+        );
+        badges.append(el('span', `badge badge-priority-${task.priority}`, `Priority: ${task.priority}`));
+        badges.append(
+          createStatusBadge(
+            allCompleted ? 'completed' : hasProgress ? 'in_progress' : 'pending',
+            `${task.completed_assignees}/${task.total_assignees} covered (${task.completion_rate}%)`
+          )
+        );
+        top.append(badges);
+        card.append(top);
+
+        const meta = el('div', 'task-meta');
+        meta.append(el('span', null, `Assigned by: ${task.created_by_name}`));
+        if (task.due_date) {
+          meta.append(el('span', null, `Target: ${formatDate(task.due_date)}`));
+        }
+        card.append(meta);
+
+        if (task.assignees && task.assignees.length > 0) {
+          const table = el('div', 'assignee-table');
+          for (const a of task.assignees) {
+            const row = el(
+              'div',
+              a.status === 'completed' ? 'assignee-row is-completed' : 'assignee-row'
+            );
+            const left = el('span', null, a.user_name);
+            if (a.progress_note) {
+              left.textContent = `${a.user_name} — "${a.progress_note}"`;
+            }
+            const right = createStatusBadge(
+              a.status === 'completed' ? 'completed' : 'pending',
+              a.status === 'completed' ? 'Covered' : 'Remaining'
+            );
+            row.append(left, right);
+            table.append(row);
+          }
+          card.append(table);
+        }
+
+        if (manager) {
+          const actions = el('div', 'task-actions');
+          const editBtn = createActionButton('btn-secondary btn-compact', 'edit', 'Edit Topic');
+          editBtn.addEventListener('click', () => openEditTaskDialog(task));
+
+          const delBtn = createActionButton('btn-danger btn-compact', 'trash', 'Delete Topic');
+          delBtn.addEventListener('click', () => openConfirmDeleteDialog(task));
+          actions.append(editBtn, delBtn);
+          card.append(actions);
+        }
+
+        listWrap.append(card);
+      }
+
+      details.append(listWrap);
+      sheetsWrap.append(details);
     }
 
-    details.append(listWrap);
-    els.teamTasksList.append(details);
+    section.append(sheetsWrap);
+    els.teamTasksList.append(section);
   }
 }
 
@@ -1585,7 +1749,7 @@ function addTopicRow({ title = '', description = '', focus = false } = {}) {
   return row;
 }
 
-function openAssignDialog(prefillTech = '') {
+function openAssignDialog(prefillTech = '', prefillPhase = '') {
   els.assignForm.reset();
   els.assigneePicker.hidden = true;
   els.bulkTopicsPanel.hidden = true;
@@ -1595,6 +1759,9 @@ function openAssignDialog(prefillTech = '') {
   els.topicRows.replaceChildren();
   addTopicRow();
   renderAssigneeCheckboxes();
+  if (prefillPhase && els.taskPhase) {
+    els.taskPhase.value = prefillPhase;
+  }
   if (prefillTech) {
     els.taskTechnology.value = prefillTech;
   }
@@ -1608,6 +1775,11 @@ function openAssignDialog(prefillTech = '') {
 
 function openProgressDialog(item) {
   state.editingAssignmentId = item.assignment_id;
+  const phaseLabel = normalizePhaseName(item.phase);
+  if (els.progressPhaseBadge) {
+    els.progressPhaseBadge.textContent = phaseLabel;
+    els.progressPhaseBadge.hidden = phaseLabel.toLowerCase() === 'general';
+  }
   els.progressTechBadge.textContent = normalizeTechName(item.technology);
   els.progressTaskName.textContent = item.title;
   els.progressCoveredCheckbox.checked = item.status === 'completed';
@@ -1619,6 +1791,9 @@ function openProgressDialog(item) {
 function openEditTaskDialog(task) {
   state.editingTaskId = task.id;
   els.editTaskForm.reset();
+  if (els.editTaskPhase) {
+    els.editTaskPhase.value = normalizePhaseName(task.phase);
+  }
   els.editTaskTechnology.value = normalizeTechName(task.technology);
   els.editTaskTitle.value = task.title || '';
   els.editTaskDescription.value = task.description || '';
@@ -1863,14 +2038,16 @@ function wireEvents() {
   });
 
   els.mySearchInput.addEventListener('input', renderMyTasksList);
+  els.myPhaseFilter?.addEventListener('change', renderMyTasksList);
   els.myTechFilter.addEventListener('change', renderMyTasksList);
   els.myStatusFilter.addEventListener('change', renderMyTasksList);
   els.myTypeFilter.addEventListener('change', renderMyTasksList);
+  els.teamPhaseFilter?.addEventListener('change', renderTeamView);
   els.teamTechFilter.addEventListener('change', renderTeamView);
   els.teamTypeFilter.addEventListener('change', renderTeamView);
 
   els.toggleAllSheetsBtn?.addEventListener('click', () => {
-    const detailsList = [...els.myTasksList.querySelectorAll(':scope > details.tech-sheet')];
+    const detailsList = [...els.myTasksList.querySelectorAll('details.tech-sheet')];
     if (detailsList.length === 0) return;
     const shouldExpand = els.toggleAllSheetsBtn.getAttribute('aria-expanded') !== 'true';
     for (const details of detailsList) {
@@ -1935,9 +2112,17 @@ function wireEvents() {
     if (!validateFormBeforeSubmit(els.assignForm)) return;
 
     const formData = new FormData(els.assignForm);
+    const rawPhase = String(formData.get('phase') || '').trim();
+    const phase = rawPhase || 'General';
     const technology = String(formData.get('technology') || '').trim();
     const assignmentType = formData.get('assignmentType');
     const assigneeIds = formData.getAll('assigneeIds').map(Number);
+
+    if (rawPhase && rawPhase.length < 2) {
+      showError(els.assignError, 'Phase name must be at least 2 characters (or leave blank for General).');
+      els.taskPhase?.focus();
+      return;
+    }
 
     const topics = [...els.topicRows.querySelectorAll('.topic-row-card')].map((row) => ({
       title: row.querySelector('[data-topic-field="title"]')?.value.trim() || '',
@@ -1961,6 +2146,7 @@ function wireEvents() {
         const result = await api('/api/tasks', {
           method: 'POST',
           body: JSON.stringify({
+            phase,
             technology,
             topics,
             assignmentType,
@@ -1971,7 +2157,7 @@ function wireEvents() {
         });
         await closeDialogSmoothly(els.assignDialog);
         notify(
-          `Assigned ${result.createdCount} topic(s) under "${result.technology}" to ${result.assignedCount} learner(s).`
+          `Assigned ${result.createdCount} topic(s) under "${result.technology}" (${result.phase || phase}) to ${result.assignedCount} learner(s).`
         );
         await loadWorkspaceData();
       } catch (err) {
@@ -1987,10 +2173,17 @@ function wireEvents() {
 
     await withSubmitting(els.editTaskForm, async () => {
       const formData = new FormData(els.editTaskForm);
+      const rawPhase = String(formData.get('phase') || '').trim();
+      if (rawPhase && rawPhase.length < 2) {
+        showError(els.editTaskError, 'Phase name must be at least 2 characters (or leave blank for General).');
+        els.editTaskPhase?.focus();
+        return;
+      }
       try {
         await api(`/api/tasks/${state.editingTaskId}`, {
           method: 'PATCH',
           body: JSON.stringify({
+            phase: rawPhase || 'General',
             technology: formData.get('technology'),
             title: formData.get('title'),
             description: formData.get('description'),

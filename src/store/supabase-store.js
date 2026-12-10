@@ -229,7 +229,7 @@ export function createSupabaseStore({ url, serviceRoleKey, client } = {}) {
       const [usersRes, assignRes, tasksRes] = await Promise.all([
         supabase.from('users').select('id, name, email, role, created_at'),
         supabase.from('task_assignments').select('task_id, user_id, status'),
-        supabase.from('tasks').select('id, technology')
+        supabase.from('tasks').select('id, phase, technology')
       ]);
       const users = unwrap(usersRes, 'Failed to fetch team users.');
       const assignments = unwrap(assignRes, 'Failed to fetch task assignments.');
@@ -277,6 +277,7 @@ export function createSupabaseStore({ url, serviceRoleKey, client } = {}) {
             progress_note: a.progress_note || '',
             completed_at: a.completed_at,
             updated_at: a.updated_at,
+            phase: task.phase || 'General',
             technology: task.technology || 'General',
             title: task.title,
             description: task.description || '',
@@ -324,6 +325,7 @@ export function createSupabaseStore({ url, serviceRoleKey, client } = {}) {
 
         return {
           ...task,
+          phase: task.phase || 'General',
           technology: task.technology || 'General',
           id: Number(task.id),
           created_by: Number(task.created_by),
@@ -347,6 +349,7 @@ export function createSupabaseStore({ url, serviceRoleKey, client } = {}) {
     },
 
     async createTask({
+      phase,
       technology,
       topics,
       title,
@@ -358,7 +361,7 @@ export function createSupabaseStore({ url, serviceRoleKey, client } = {}) {
       includeLeaders = false,
       assigneeIds = []
     }) {
-      const normalized = normalizeTopicsPayload({ technology, topics, title, description });
+      const normalized = normalizeTopicsPayload({ phase, technology, topics, title, description });
 
       let targetUserIds = [];
       if (assignmentType === 'general') {
@@ -392,6 +395,7 @@ export function createSupabaseStore({ url, serviceRoleKey, client } = {}) {
       }
 
       const taskPayloads = normalized.topics.map((topic) => ({
+        phase: normalized.phase,
         technology: normalized.technology,
         title: topic.title,
         description: topic.description,
@@ -424,6 +428,7 @@ export function createSupabaseStore({ url, serviceRoleKey, client } = {}) {
       }
 
       return {
+        phase: normalized.phase,
         technology: normalized.technology,
         tasks,
         task: tasks[0],
@@ -440,6 +445,7 @@ export function createSupabaseStore({ url, serviceRoleKey, client } = {}) {
       if (!existing) throw httpError(404, 'Task not found.');
 
       const payload = {
+        phase: updates.phase ?? existing.phase ?? 'General',
         technology: updates.technology ?? existing.technology,
         title: updates.title ?? existing.title,
         description: updates.description ?? existing.description,

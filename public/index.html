@@ -10,6 +10,7 @@
 <body>
   <div id="live-status" class="toast-region" role="status" aria-live="polite"></div>
   <div id="field-announcer" class="visually-hidden" aria-live="polite"></div>
+  <datalist id="phase-suggestions"></datalist>
   <datalist id="technology-suggestions"></datalist>
 
   <!-- Initial Boot Loader (prevents flash of login screen before session check) -->
@@ -416,7 +417,13 @@
           <form id="my-filter-form" class="filter-form sheet-filter-form">
             <div class="filter-group">
               <label for="my-search-input">Search topics or technologies</label>
-              <input type="search" id="my-search-input" name="q" placeholder="Filter by technology, topic, or note...">
+              <input type="search" id="my-search-input" name="q" placeholder="Filter by phase, technology, topic, or note...">
+            </div>
+            <div class="filter-group">
+              <label for="my-phase-filter">Phase</label>
+              <select id="my-phase-filter" name="phase">
+                <option value="all">All phases</option>
+              </select>
             </div>
             <div class="filter-group">
               <label for="my-tech-filter">Technology</label>
@@ -493,6 +500,10 @@
             <h2 id="team-tasks-heading">Curriculum &amp; Topic Coverage Board</h2>
             <search>
               <form id="team-filter-form" class="inline-filter">
+                <label for="team-phase-filter" class="visually-hidden">Filter by phase</label>
+                <select id="team-phase-filter" name="phase">
+                  <option value="all">All phases</option>
+                </select>
                 <label for="team-tech-filter" class="visually-hidden">Filter by technology</label>
                 <select id="team-tech-filter" name="technology">
                   <option value="all">All technologies</option>
@@ -533,23 +544,41 @@
     </div>
 
     <form id="assign-task-form" class="stack-form" novalidate>
-      <div class="field">
-        <label for="task-technology">Technology <span aria-hidden="true">*</span></label>
-        <span id="task-technology-hint" class="hint">Choose an existing technology or enter a new one (e.g., React, DSA - Arrays, Node.js).</span>
-        <input
-          type="text"
-          id="task-technology"
-          name="technology"
-          list="technology-suggestions"
-          minlength="2"
-          maxlength="80"
-          placeholder="e.g., React"
-          aria-describedby="task-technology-hint"
-          data-error="task-technology-error"
-          autofocus
-          required
-        >
-        <p id="task-technology-error" class="field-error" hidden></p>
+      <div class="form-row-2">
+        <div class="field">
+          <label for="task-phase">Phase</label>
+          <span id="task-phase-hint" class="hint">Optional — defaults to General (e.g., Phase 1).</span>
+          <input
+            type="text"
+            id="task-phase"
+            name="phase"
+            list="phase-suggestions"
+            maxlength="80"
+            placeholder="e.g., Phase 1"
+            aria-describedby="task-phase-hint"
+            data-error="task-phase-error"
+          >
+          <p id="task-phase-error" class="field-error" hidden></p>
+        </div>
+
+        <div class="field">
+          <label for="task-technology">Technology <span aria-hidden="true">*</span></label>
+          <span id="task-technology-hint" class="hint">Choose existing or enter new (e.g., Python, C++ and DSA).</span>
+          <input
+            type="text"
+            id="task-technology"
+            name="technology"
+            list="technology-suggestions"
+            minlength="2"
+            maxlength="80"
+            placeholder="e.g., Python"
+            aria-describedby="task-technology-hint"
+            data-error="task-technology-error"
+            autofocus
+            required
+          >
+          <p id="task-technology-error" class="field-error" hidden></p>
+        </div>
       </div>
 
       <fieldset class="topics-fieldset">
@@ -643,20 +672,36 @@
     </div>
 
     <form id="edit-task-form" class="stack-form" novalidate>
-      <div class="field">
-        <label for="edit-task-technology">Technology <span aria-hidden="true">*</span></label>
-        <input
-          type="text"
-          id="edit-task-technology"
-          name="technology"
-          list="technology-suggestions"
-          minlength="2"
-          maxlength="80"
-          data-error="edit-task-technology-error"
-          autofocus
-          required
-        >
-        <p id="edit-task-technology-error" class="field-error" hidden></p>
+      <div class="form-row-2">
+        <div class="field">
+          <label for="edit-task-phase">Phase</label>
+          <input
+            type="text"
+            id="edit-task-phase"
+            name="phase"
+            list="phase-suggestions"
+            maxlength="80"
+            placeholder="e.g., Phase 1"
+            data-error="edit-task-phase-error"
+          >
+          <p id="edit-task-phase-error" class="field-error" hidden></p>
+        </div>
+
+        <div class="field">
+          <label for="edit-task-technology">Technology <span aria-hidden="true">*</span></label>
+          <input
+            type="text"
+            id="edit-task-technology"
+            name="technology"
+            list="technology-suggestions"
+            minlength="2"
+            maxlength="80"
+            data-error="edit-task-technology-error"
+            autofocus
+            required
+          >
+          <p id="edit-task-technology-error" class="field-error" hidden></p>
+        </div>
       </div>
 
       <div class="field">
@@ -712,10 +757,11 @@
     </div>
 
     <form id="progress-form" class="stack-form">
-      <div>
+      <div class="badge-row">
+        <span id="progress-phase-badge" class="badge badge-phase" hidden></span>
         <span id="progress-tech-badge" class="badge badge-tech"></span>
-        <p id="progress-task-name" class="dialog-subtitle"></p>
       </div>
+      <p id="progress-task-name" class="dialog-subtitle"></p>
 
       <div class="checkbox-item dialog-cover-toggle">
         <input type="checkbox" id="progress-covered-checkbox" name="covered" class="sheet-checkbox">

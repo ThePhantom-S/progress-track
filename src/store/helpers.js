@@ -21,11 +21,24 @@ export function sanitizeUser(user) {
   };
 }
 
+export function comparePhaseNames(a, b) {
+  const normA = (a || 'General').trim() || 'General';
+  const normB = (b || 'General').trim() || 'General';
+  const aIsGeneral = normA.toLowerCase() === 'general';
+  const bIsGeneral = normB.toLowerCase() === 'general';
+  if (aIsGeneral !== bIsGeneral) return aIsGeneral ? 1 : -1;
+  return normA.localeCompare(normB, undefined, { numeric: true, sensitivity: 'base' });
+}
+
 export function buildTeamSummaryFromData(users, assignments, tasks = []) {
   const statsByUser = new Map();
   const techByUser = new Map();
+  const phaseByUser = new Map();
   const taskTechMap = new Map(
     tasks.map((t) => [Number(t.id), (t.technology || 'General').trim() || 'General'])
+  );
+  const taskPhaseMap = new Map(
+    tasks.map((t) => [Number(t.id), (t.phase || 'General').trim() || 'General'])
   );
 
   for (const u of users) {
@@ -37,6 +50,7 @@ export function buildTeamSummaryFromData(users, assignments, tasks = []) {
       pending_count: 0
     });
     techByUser.set(uid, new Map());
+    phaseByUser.set(uid, new Map());
   }
 
   for (const a of assignments) {
@@ -58,6 +72,17 @@ export function buildTeamSummaryFromData(users, assignments, tasks = []) {
       entry.total += 1;
       if (a.status === 'completed') entry.completed += 1;
     }
+
+    if (a.task_id !== undefined && taskPhaseMap.has(Number(a.task_id))) {
+      const phase = taskPhaseMap.get(Number(a.task_id));
+      const userPhases = phaseByUser.get(uid);
+      if (!userPhases.has(phase)) {
+        userPhases.set(phase, { phase, total: 0, completed: 0 });
+      }
+      const entry = userPhases.get(phase);
+      entry.total += 1;
+      if (a.status === 'completed') entry.completed += 1;
+    }
   }
 
   const members = users
@@ -74,11 +99,18 @@ export function buildTeamSummaryFromData(users, assignments, tasks = []) {
         .sort((a, b) =>
           a.technology.localeCompare(b.technology, undefined, { sensitivity: 'base' })
         );
+      const phase_progress = [...(phaseByUser.get(uid)?.values() || [])]
+        .map((entry) => ({
+          ...entry,
+          completion_rate: entry.total > 0 ? Math.round((entry.completed / entry.total) * 100) : 0
+        }))
+        .sort((a, b) => comparePhaseNames(a.phase, b.phase));
       return {
         ...sanitizeUser(u),
         ...stat,
         completion_rate: total > 0 ? Math.round((completed / total) * 100) : 0,
-        technology_progress
+        technology_progress,
+        phase_progress
       };
     })
     .sort((a, b) => {
@@ -112,7 +144,8 @@ export function sortAssignments(list) {
   });
 }
 
-export function normalizeTopicsPayload({ technology, topics, title, description }) {
+export function normalizeTopicsPayload({ phase, technology, topics, title, description }) {
+  const cleanPhase = typeof phase === 'string' && phase.trim() ? phase.trim() : 'General';
   const cleanTech = typeof technology === 'string' ? technology.trim() : '';
   const list =
     Array.isArray(topics) && topics.length > 0
@@ -131,7 +164,7 @@ export function normalizeTopicsPayload({ technology, topics, title, description 
           }
         ];
 
-  return { technology: cleanTech, topics: list };
+  return { phase: cleanPhase, technology: cleanTech, topics: list };
 }
 
 export function httpError(status, message) {

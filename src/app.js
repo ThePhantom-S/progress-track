@@ -437,12 +437,18 @@ export function createAppHandler(store, options = {}) {
         }
 
         const body = await readJsonBody(req);
+        const rawPhase = typeof body.phase === 'string' ? body.phase.trim() : '';
+        const phase = rawPhase || 'General';
         const technology = typeof body.technology === 'string' ? body.technology.trim() : '';
         const assignmentType = typeof body.assignmentType === 'string' ? body.assignmentType : '';
         const priority = typeof body.priority === 'string' ? body.priority : 'medium';
         const dueDate =
           typeof body.dueDate === 'string' && body.dueDate.trim() ? body.dueDate.trim() : null;
 
+        if (rawPhase && (rawPhase.length < 2 || rawPhase.length > 80)) {
+          sendJson(res, 400, { error: 'Phase name must be between 2 and 80 characters.' });
+          return;
+        }
         if (!technology || technology.length < 2 || technology.length > 80) {
           sendJson(res, 400, { error: 'Technology name must be between 2 and 80 characters.' });
           return;
@@ -507,6 +513,7 @@ export function createAppHandler(store, options = {}) {
         }
 
         const created = await store.createTask({
+          phase,
           technology,
           topics,
           assignmentType,
@@ -537,6 +544,14 @@ export function createAppHandler(store, options = {}) {
 
         const body = await readJsonBody(req);
         const updates = {};
+        if (typeof body.phase === 'string') {
+          const rawPhase = body.phase.trim();
+          if (rawPhase && (rawPhase.length < 2 || rawPhase.length > 80)) {
+            sendJson(res, 400, { error: 'Phase name must be between 2 and 80 characters.' });
+            return;
+          }
+          updates.phase = rawPhase || 'General';
+        }
         if (typeof body.technology === 'string') {
           const tech = body.technology.trim();
           if (tech.length < 2 || tech.length > 80) {

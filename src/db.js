@@ -33,6 +33,9 @@ export function initSchema(db) {
     .get();
   if (tasksTable) {
     const cols = db.prepare('PRAGMA table_info(tasks)').all();
+    if (!cols.some((c) => c.name === 'phase')) {
+      db.exec("ALTER TABLE tasks ADD COLUMN phase TEXT NOT NULL DEFAULT 'General';");
+    }
     if (!cols.some((c) => c.name === 'technology')) {
       db.exec("ALTER TABLE tasks ADD COLUMN technology TEXT NOT NULL DEFAULT 'General';");
     }

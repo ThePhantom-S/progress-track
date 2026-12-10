@@ -29,11 +29,17 @@ export function createPostgresStore({ connectionString, pool: externalPool } = {
     });
 
   let schemaReadyPromise = null;
-  function ensureTechnologyColumn() {
+  function ensureTaskColumns() {
     if (!schemaReadyPromise) {
       schemaReadyPromise = (async () => {
         await pool.query(
+          "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS phase TEXT NOT NULL DEFAULT 'General'"
+        );
+        await pool.query(
           "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS technology TEXT NOT NULL DEFAULT 'General'"
+        );
+        await pool.query(
+          'CREATE INDEX IF NOT EXISTS idx_tasks_phase ON tasks(phase)'
         );
         await pool.query(
           'CREATE INDEX IF NOT EXISTS idx_tasks_technology ON tasks(technology)'
@@ -209,17 +215,17 @@ export function createPostgresStore({ connectionString, pool: externalPool } = {
     },
 
     async listTeamWithProgress() {
-      await ensureTechnologyColumn();
+      await ensureTaskColumns();
       const [usersRes, assignRes, tasksRes] = await Promise.all([
         pool.query('SELECT id, name, email, role, created_at FROM users'),
         pool.query('SELECT task_id, user_id, status FROM task_assignments'),
-        pool.query('SELECT id, technology FROM tasks')
+        pool.query('SELECT id, phase, technology FROM tasks')
       ]);
       return buildTeamSummaryFromData(usersRes.rows, assignRes.rows, tasksRes.rows);
     },
 
     async listTasksForUser(currentUser) {
-      await ensureTechnologyColumn();
+      await ensureTaskColumns();
       const isManager = currentUser.role === 'leader' || currentUser.role === 'admin';
       const myRes = await pool.query(
         `SELECT
@@ -230,6 +236,7 @@ export function createPostgresStore({ connectionString, pool: externalPool } = {
            ta.progress_note,
            ta.completed_at,
            ta.updated_at,
+           t.phase,
            t.technology,
            t.title,
            t.description,
@@ -258,7 +265,7 @@ export function createPostgresStore({ connectionString, pool: externalPool } = {
       const tasksRes = isManager
         ? await pool.query(
             `SELECT
-               t.id, t.technology, t.title, t.description, t.assignment_type, t.priority,
+               t.id, t.phase, t.technology, t.title, t.description, t.assignment_type, t.priority,
                TO_CHAR(t.due_date, 'YYYY-MM-DD') AS due_date,
                t.created_by, t.created_at,
                creator.name AS created_by_name, creator.role AS created_by_role
@@ -268,7 +275,7 @@ export function createPostgresStore({ connectionString, pool: externalPool } = {
           )
         : await pool.query(
             `SELECT DISTINCT
-               t.id, t.technology, t.title, t.description, t.assignment_type, t.priority,
+               t.id, t.phase, t.technology, t.title, t.description, t.assignment_type, t.priority,
                TO_CHAR(t.due_date, 'YYYY-MM-DD') AS due_date,
                t.created_by, t.created_at,
                creator.name AS created_by_name, creator.role AS created_by_role
@@ -343,6 +350,7 @@ export function createPostgresStore({ connectionString, pool: externalPool } = {
     },
 
     async createTask({
+      phase,
       technology,
       topics,
       title,
@@ -354,8 +362,8 @@ export function createPostgresStore({ connectionString, pool: externalPool } = {
       includeLeaders = false,
       assigneeIds = []
     }) {
-      await ensureTechnologyColumn();
-      const normalized = normalizeTopicsPayload({ technology, topics, title, description });
+      await ensureTaskColumns();
+      const normalized = normalizeTopicsPayload({ phase, technology, topics, title, description });
 
       return withTransaction(async (client) => {
         let targetUserIds = [];
@@ -393,11 +401,12 @@ export function createPostgresStore({ connectionString, pool: externalPool } = {
         const createdTasks = [];
         for (const topic of normalized.topics) {
           const taskRes = await client.query(
-            `INSERT INTO tasks (technology, title, description, assignment_type, priority, due_date, created_by)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)
-             RETURNING id, technology, title, description, assignment_type, priority,
+            `INSERT INTO tasks (phase, technology, title, description, assignment_type, priority, due_date, created_by)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+             RETURNING id, phase, technology, title, description, assignment_type, priority,
                        TO_CHAR(due_date, 'YYYY-MM-DD') AS due_date, created_by, created_at`,
             [
+              normalized.phase,
               normalized.technology,
               topic.title,
               topic.description,
@@ -424,6 +433,7 @@ export function createPostgresStore({ connectionString, pool: externalPool } = {
         }
 
         return {
+          phase: normalized.phase,
           technology: normalized.technology,
           tasks: createdTasks,
           task: createdTasks[0],
@@ -434,11 +444,12 @@ export function createPostgresStore({ connectionString, pool: externalPool } = {
     },
 
     async updateTask(taskId, updates) {
-      await ensureTechnologyColumn();
+      await ensureTaskColumns();
       const existingRes = await pool.query('SELECT * FROM tasks WHERE id = $1', [taskId]);
       const existing = existingRes.rows[0];
       if (!existing) throw httpError(404, 'Task not found.');
 
+      const phase = updates.phase ?? existing.phase ?? 'General';
       const technology = updates.technology ?? existing.technology;
       const title = updates.title ?? existing.title;
       const description = updates.description ?? existing.description;
@@ -447,11 +458,11 @@ export function createPostgresStore({ connectionString, pool: externalPool } = {
 
       const { rows } = await pool.query(
         `UPDATE tasks
-         SET technology = $1, title = $2, description = $3, priority = $4, due_date = $5
-         WHERE id = $6
-         RETURNING id, technology, title, description, assignment_type, priority,
+         SET phase = $1, technology = $2, title = $3, description = $4, priority = $5, due_date = $6
+         WHERE id = $7
+         RETURNING id, phase, technology, title, description, assignment_type, priority,
                    TO_CHAR(due_date, 'YYYY-MM-DD') AS due_date, created_by, created_at`,
-        [technology, title, description, priority, dueDate, taskId]
+        [phase, technology, title, description, priority, dueDate, taskId]
       );
       return {
         ...rows[0],
