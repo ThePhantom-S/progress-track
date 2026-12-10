@@ -3,6 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <script src="/theme-init.js"></script>
   <title>Learning Progress Tracker</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232155cd'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='sans-serif' font-size='14' font-weight='bold' fill='white'%3ELP%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="/styles.css">
@@ -30,17 +32,37 @@
   <!-- Unauthenticated / First-Run Setup View -->
   <main id="auth-view" class="auth-shell" hidden>
     <section class="auth-card" aria-labelledby="auth-title">
-      <div class="brand-lockup">
-        <span class="brand-mark" aria-hidden="true">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M9 11l3 3L22 4"/>
-            <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
-          </svg>
-        </span>
-        <div>
-          <h1 id="auth-title" tabindex="-1">Learning Progress Tracker</h1>
-          <p class="muted" id="auth-subtitle">Track topic-by-topic learning coverage across technologies.</p>
+      <div class="auth-card-top">
+        <div class="brand-lockup">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 11l3 3L22 4"/>
+              <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
+            </svg>
+          </span>
+          <div>
+            <h1 id="auth-title" tabindex="-1">Learning Progress Tracker</h1>
+            <p class="muted" id="auth-subtitle">Track topic-by-topic learning coverage across phases and technologies.</p>
+          </div>
         </div>
+        <button
+          type="button"
+          id="auth-theme-toggle"
+          class="btn-ghost btn-compact theme-toggle"
+          data-theme-toggle
+          aria-pressed="true"
+          aria-label="Switch to light mode"
+        >
+          <svg class="theme-icon theme-icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+          </svg>
+          <svg class="theme-icon theme-icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+          </svg>
+          <span class="theme-label-light">Light</span>
+          <span class="theme-label-dark">Dark</span>
+        </button>
       </div>
 
       <p id="db-error-banner" class="form-error" role="alert" hidden></p>
@@ -331,6 +353,24 @@
             <span id="current-user-name" class="user-name">User</span>
             <span id="current-user-role" class="role-badge">Member</span>
           </div>
+          <button
+            type="button"
+            id="theme-toggle-btn"
+            class="btn-ghost btn-compact theme-toggle"
+            data-theme-toggle
+            aria-pressed="true"
+            aria-label="Switch to light mode"
+          >
+            <svg class="theme-icon theme-icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4"/>
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+            </svg>
+            <svg class="theme-icon theme-icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+            </svg>
+            <span class="theme-label-light">Light</span>
+            <span class="theme-label-dark">Dark</span>
+          </button>
           <button type="button" id="open-assign-btn" class="btn-primary" hidden>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true">
               <path d="M12 5v14M5 12h14"/>

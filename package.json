@@ -10,6 +10,7 @@
     "db:reset": "node --no-warnings scripts/setup-db.js --reset",
     "db:setup:supabase": "node --no-warnings scripts/setup-supabase.js",
     "db:setup:postgres": "node --no-warnings scripts/setup-postgres.js",
+    "db:seed:phase1": "node --no-warnings scripts/seed-phase1.js",
     "test": "node --no-warnings --test tests/app.test.js"
   },
   "dependencies": {

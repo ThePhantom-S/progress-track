@@ -1851,7 +1851,57 @@ async function enterWorkspace({ initialView = 'my-tasks', focusHeading = false, 
   updateUrl(VIEW_META[targetView].path, VIEW_META[targetView].title, { push: pushHistory });
 }
 
+const THEME_STORAGE_KEY = 'theme-scheme';
+
+function getCurrentTheme() {
+  const meta = document.querySelector('meta[name="color-scheme"]');
+  const value = meta?.getAttribute('content') || document.documentElement.dataset.theme;
+  return value === 'light' ? 'light' : 'dark';
+}
+
+function syncThemeToggleButtons(theme) {
+  const isDark = theme === 'dark';
+  for (const btn of document.querySelectorAll('[data-theme-toggle]')) {
+    btn.setAttribute('aria-pressed', String(isDark));
+    btn.setAttribute('aria-label', isDark ? 'Switch to light mode' : 'Switch to dark mode');
+  }
+}
+
+function applyTheme(theme, { persist = true } = {}) {
+  const next = theme === 'light' ? 'light' : 'dark';
+  const meta = document.querySelector('meta[name="color-scheme"]');
+  if (meta) {
+    meta.setAttribute('content', next);
+  }
+  document.documentElement.dataset.theme = next;
+  if (persist) {
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage failures in restricted contexts.
+    }
+  }
+  syncThemeToggleButtons(next);
+}
+
+function wireThemeToggles() {
+  syncThemeToggleButtons(getCurrentTheme());
+
+  for (const btn of document.querySelectorAll('[data-theme-toggle]')) {
+    btn.addEventListener('click', () => {
+      const next = getCurrentTheme() === 'dark' ? 'light' : 'dark';
+      applyTheme(next);
+    });
+  }
+
+  window.addEventListener('storage', (e) => {
+    if (e.key !== THEME_STORAGE_KEY) return;
+    applyTheme(e.newValue === 'light' ? 'light' : 'dark', { persist: false });
+  });
+}
+
 function wireEvents() {
+  wireThemeToggles();
   wirePasswordToggles();
   wireFormValidation(els.setupForm);
   wireFormValidation(els.loginForm);
